@@ -13,6 +13,7 @@ import { ClipboardList, ArrowRight, ArrowLeft, Send, Loader2, Bookmark, Copy } f
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { FormField } from "../../../../drizzle/schema";
+import { militaryContactFields, registrationContact, restoreContactAnswers } from "@/lib/militaryContact";
 import RichInstructions from "@/components/RichInstructions";
 import { allowedFileTypes, isUploadedFile, MAX_UPLOAD_MB, visibleFields, withoutHiddenAnswers } from "@shared/formLogic";
 
@@ -25,12 +26,18 @@ export default function PublicApply() {
   const [currentStep, setCurrentStep] = useState(0);
   const [formData, setFormData] = useState<Record<string, unknown>>({});
   const [uploadingFields, setUploadingFields] = useState<string[]>([]);
-  const [applicantInfo, setApplicantInfo] = useState({
+  const [standardContact, setApplicantInfo] = useState({
     name: '',
     email: '',
     phone: '',
     organization: '',
   });
+
+  const fields = program?.formConfig?.fields ?? [];
+  const contactFields = militaryContactFields(program?.slug, fields, program?.settings?.requireOrganization);
+  const applicantInfo = registrationContact(standardContact, contactFields, formData);
+  // Saved drafts use the original page numbering, including the former first contact page.
+  const draftStepOffset = contactFields ? 1 : 0;
 
   // Save and Return: the private token for this applicant's saved copy, if any.
   const resumeToken = new URLSearchParams(useSearch()).get('resume');
@@ -48,14 +55,15 @@ export default function PublicApply() {
 
   const openDraftMutation = trpc.applicationDrafts.open.useMutation({
     onSuccess: (draft) => {
-      setApplicantInfo({
+      const contact = {
         name: draft.applicantName,
         email: draft.applicantEmail,
         phone: draft.applicantPhone,
         organization: draft.organizationName,
-      });
-      setFormData(draft.formData as Record<string, unknown>);
-      setCurrentStep(draft.currentStep);
+      };
+      setApplicantInfo(contact);
+      setFormData(restoreContactAnswers(contact, contactFields, draft.formData as Record<string, unknown>));
+      setCurrentStep(Math.max(0, draft.currentStep - draftStepOffset));
       setDraftToken(resumeToken);
       toast.success('Welcome back. Your saved application is ready to finish.');
     },
@@ -109,15 +117,13 @@ export default function PublicApply() {
   }
 
   const formConfig = program.formConfig || { fields: [] };
-  const fields = formConfig.fields || [];
   
   // Group fields into steps (sections)
   const steps: { title: string; fields: FormField[] }[] = [];
   let currentSection = { title: 'Application Details', fields: [] as FormField[] };
   
-  // First step is always contact info
   const contactStep = formConfig.contactStep ?? {};
-  steps.push({ title: contactStep.title || 'Contact Information', fields: [] });
+  if (!contactFields) steps.push({ title: contactStep.title || 'Contact Information', fields: [] });
   
   visibleFields(fields, formData).forEach(field => {
     if (field.type === 'heading') {
@@ -135,7 +141,7 @@ export default function PublicApply() {
   }
 
   // If no custom fields, just have contact info
-  if (steps.length === 1) {
+  if (!contactFields && steps.length === 1) {
     steps.push({ title: 'Application Details', fields: [] });
   }
 
@@ -389,6 +395,10 @@ export default function PublicApply() {
         toast.error('Please fill in your name and email');
         return;
       }
+      if (contactFields) {
+        const inputs = steps[0].fields.map(field => document.getElementById(field.id));
+        if (inputs.some(input => input instanceof HTMLInputElement && !input.reportValidity())) return;
+      }
       if (contactStep.phoneRequired && !applicantInfo.phone.trim()) {
         toast.error(`Please fill in: ${contactStep.phoneLabel || 'Phone Number'}`);
         return;
@@ -444,12 +454,13 @@ export default function PublicApply() {
       applicantPhone: applicantInfo.phone || undefined,
       organizationName: applicantInfo.organization || undefined,
       formData: withoutHiddenAnswers(fields, formData),
-      currentStep,
+      currentStep: currentStep + draftStepOffset,
     });
   };
 
   const saveAndReturnEnabled = program.status === 'open' && !!program.settings?.saveAndReturnEnabled;
 
+  const isStandardContactStep = currentStep === 0 && !contactFields;
   const isLastStep = currentStep === steps.length - 1;
 
   return (
@@ -518,15 +529,15 @@ export default function PublicApply() {
         {/* Form */}
         <Card>
           <CardHeader>
-            {currentStep > 0 && <CardTitle>{steps[currentStep]?.title}</CardTitle>}
+            {!isStandardContactStep && <CardTitle>{steps[currentStep]?.title}</CardTitle>}
             <CardDescription>
-              {currentStep === 0
+              {isStandardContactStep
                 ? contactStep.description || 'Please provide your contact information'
                 : 'Fill out the following questions'}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
-            {currentStep === 0 ? (
+            {isStandardContactStep ? (
               // Contact Information Step
               <>
                 <div className="space-y-2">
