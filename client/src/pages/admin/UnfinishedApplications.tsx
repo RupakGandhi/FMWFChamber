@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +19,7 @@ import { RESUME_LINK_VARIABLE } from "@shared/applicationDrafts";
 const when = (value: Date | string | null) => (value ? new Date(value).toLocaleString() : '—');
 
 export default function AdminUnfinishedApplications() {
+  const viewOnly = useStaffViewOnly();
   const { programId } = useParams<{ programId: string }>();
   const pid = parseInt(programId || '0');
   const utils = trpc.useUtils();
@@ -62,15 +64,15 @@ export default function AdminUnfinishedApplications() {
             </h1>
             <p className="text-muted-foreground">{program?.name}</p>
           </div>
-          <Button disabled={selected.length === 0 || !data?.emailEnabled} onClick={() => openMessage(selected)}>
+          {!viewOnly && (<Button disabled={selected.length === 0 || !data?.emailEnabled} onClick={() => openMessage(selected)}>
             <Mail className="h-4 w-4 mr-2" />
             Send Reminder to Selected ({selected.length})
-          </Button>
+          </Button>)}
         </div>
 
         <ProgramSubNav programId={pid} programType={program?.programType} activeTab="unfinished" />
 
-        {data && !data.enabled && (
+        {!viewOnly && data && !data.enabled && (
           <Alert>
             <Info className="h-4 w-4" />
             <AlertTitle>Save and Return is off for this program</AlertTitle>
@@ -80,7 +82,7 @@ export default function AdminUnfinishedApplications() {
             </AlertDescription>
           </Alert>
         )}
-        {data && !data.emailEnabled && (
+        {!viewOnly && data && !data.emailEnabled && (
           <Alert>
             <Mail className="h-4 w-4" />
             <AlertTitle>Email is not set up yet</AlertTitle>
@@ -110,34 +112,34 @@ export default function AdminUnfinishedApplications() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-muted-foreground">
-                      <th className="p-2">
+                      {!viewOnly && (<th className="p-2">
                         <input
                           type="checkbox"
                           aria-label="Select all"
                           checked={selected.length === drafts.length}
                           onChange={(e) => setSelected(e.target.checked ? drafts.map(draft => draft.id) : [])}
                         />
-                      </th>
+                      </th>)}
                       <th className="p-2">Applicant</th>
                       <th className="p-2">Progress</th>
                       <th className="p-2">Last Saved</th>
                       <th className="p-2">Reminders</th>
                       <th className="p-2">Last Reminder</th>
                       <th className="p-2">Reopened</th>
-                      <th className="p-2" />
+                      {!viewOnly && <th className="p-2" />}
                     </tr>
                   </thead>
                   <tbody>
                     {drafts.map(draft => (
                       <tr key={draft.id} className="border-b last:border-0 align-top">
-                        <td className="p-2">
+                        {!viewOnly && (<td className="p-2">
                           <input
                             type="checkbox"
                             aria-label={`Select ${draft.applicantName}`}
                             checked={selected.includes(draft.id)}
                             onChange={(e) => setSelected(e.target.checked ? [...selected, draft.id] : selected.filter(id => id !== draft.id))}
                           />
-                        </td>
+                        </td>)}
                         <td className="p-2">
                           <p className="font-medium">{draft.applicantName}</p>
                           <p className="text-muted-foreground">{draft.applicantEmail}</p>
@@ -150,7 +152,7 @@ export default function AdminUnfinishedApplications() {
                             <>
                               <p>{when(draft.lastReminderAt)}</p>
                               {draft.lastReminderStatus === 'failed'
-                                ? <Badge variant="destructive" title={draft.lastReminderError ?? ''}>Not delivered</Badge>
+                                ? <Badge variant="destructive" title={viewOnly ? undefined : draft.lastReminderError ?? ''}>Not delivered</Badge>
                                 : <Badge variant="secondary">Sent</Badge>}
                             </>
                           ) : '—'}
@@ -160,7 +162,7 @@ export default function AdminUnfinishedApplications() {
                             ? <Badge variant="secondary">Yes, {when(draft.lastResumedAt)}</Badge>
                             : 'Not yet'}
                         </td>
-                        <td className="p-2 text-right whitespace-nowrap">
+                        {!viewOnly && (<td className="p-2 text-right whitespace-nowrap">
                           <Button size="sm" variant="outline" disabled={!data?.emailEnabled} onClick={() => openMessage([draft.id])}>
                             Remind
                           </Button>
@@ -177,7 +179,7 @@ export default function AdminUnfinishedApplications() {
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>
-                        </td>
+                        </td>)}
                       </tr>
                     ))}
                   </tbody>
@@ -187,7 +189,7 @@ export default function AdminUnfinishedApplications() {
           </CardContent>
         </Card>
 
-        <Dialog open={message !== null} onOpenChange={(open) => !open && setMessage(null)}>
+        {!viewOnly && (<Dialog open={message !== null} onOpenChange={(open) => !open && setMessage(null)}>
           <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Send Reminder</DialogTitle>
@@ -218,7 +220,7 @@ export default function AdminUnfinishedApplications() {
               </Button>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
+        </Dialog>)}
       </div>
     </AdminLayout>
   );

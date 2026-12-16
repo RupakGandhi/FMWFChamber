@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import {
 import AdminLayout from "./AdminLayout";
 
 export default function AdminDashboard() {
+  const viewOnly = useStaffViewOnly();
   const { user } = useAuth();
   const { data: programs, isLoading } = trpc.programs.list.useQuery();
 
@@ -23,14 +25,14 @@ export default function AdminDashboard() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold">Welcome back, {user?.name || 'Admin'}</h1>
-            <p className="text-sm text-muted-foreground">Manage your programs, applications, and reviewers.</p>
+            <p className="text-sm text-muted-foreground">{viewOnly ? "View programs, applications, and reviewer progress." : "Manage your programs, applications, and reviewers."}</p>
           </div>
-          <Link href="/admin/programs">
+          {!viewOnly && (<Link href="/admin/programs">
             <Button className="w-full sm:w-auto">
               <Plus className="h-4 w-4 mr-2" />
               New Program
             </Button>
-          </Link>
+          </Link>)}
         </div>
 
         {/* Quick Stats */}
@@ -97,14 +99,14 @@ export default function AdminDashboard() {
                 <AlertCircle className="h-10 w-10 sm:h-12 sm:w-12 text-muted-foreground mx-auto mb-4" />
                 <h3 className="font-semibold mb-2">No Open Programs</h3>
                 <p className="text-sm text-muted-foreground mb-4 px-4">
-                  Create a new program or open an existing draft to start accepting applications.
+                  {viewOnly ? "No programs are currently accepting applications." : "Create a new program or open an existing draft to start accepting applications."}
                 </p>
-                <Link href="/admin/programs">
+                {!viewOnly && (<Link href="/admin/programs">
                   <Button>
                     <Plus className="h-4 w-4 mr-2" />
                     Create Program
                   </Button>
-                </Link>
+                </Link>)}
               </div>
             ) : (
               <div className="space-y-3">
@@ -144,10 +146,10 @@ export default function AdminDashboard() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                   <ClipboardList className="h-5 w-5" />
-                  Manage Programs
+                  {viewOnly ? "View Programs" : "Manage Programs"}
                 </CardTitle>
                 <CardDescription className="text-xs sm:text-sm">
-                  Create, edit, and manage application programs
+                  {viewOnly ? "Browse programs and application forms" : "Create, edit, and manage application programs"}
                 </CardDescription>
               </CardHeader>
             </Card>
@@ -157,10 +159,10 @@ export default function AdminDashboard() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                   <Users className="h-5 w-5" />
-                  Manage Reviewers
+                  {viewOnly ? "View Reviewers" : "Manage Reviewers"}
                 </CardTitle>
                 <CardDescription className="text-xs sm:text-sm">
-                  Add reviewers and generate secure access links
+                  {viewOnly ? "View reviewer assignments" : "Add reviewers and generate secure access links"}
                 </CardDescription>
               </CardHeader>
             </Card>

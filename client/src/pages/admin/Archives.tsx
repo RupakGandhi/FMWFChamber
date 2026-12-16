@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import AdminLayout from "./AdminLayout";
@@ -9,6 +10,7 @@ import { Archive, Download, Eye, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 export default function AdminArchives() {
+  const viewOnly = useStaffViewOnly();
   const { data: archives, isLoading, refetch } = trpc.archives.list.useQuery();
   const { data: programs } = trpc.programs.list.useQuery();
   const archiveMutation = trpc.archives.create.useMutation({
@@ -63,12 +65,12 @@ export default function AdminArchives() {
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
             <h1 className="text-2xl font-bold">Archives</h1>
-            <p className="text-muted-foreground">View and manage archived program data from previous years</p>
+            <p className="text-muted-foreground">{viewOnly ? "View archived program data from previous years" : "View and manage archived program data from previous years"}</p>
           </div>
-          <Button onClick={() => setShowArchiveDialog(true)}>
+          {!viewOnly && (<Button onClick={() => setShowArchiveDialog(true)}>
             <Archive className="h-4 w-4 mr-2" />
             Archive a Program
-          </Button>
+          </Button>)}
         </div>
 
         {isLoading ? (
@@ -99,10 +101,10 @@ export default function AdminArchives() {
                       <Eye className="h-4 w-4 mr-1" />
                       View
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => exportArchiveCSV(archive)}>
+                    {!viewOnly && (<Button variant="outline" size="sm" onClick={() => exportArchiveCSV(archive)}>
                       <Download className="h-4 w-4 mr-1" />
                       Export CSV
-                    </Button>
+                    </Button>)}
                   </div>
                 </CardContent>
               </Card>
@@ -114,14 +116,14 @@ export default function AdminArchives() {
               <Archive className="h-12 w-12 text-muted-foreground mb-4" />
               <h3 className="text-lg font-medium">No Archives Yet</h3>
               <p className="text-muted-foreground text-center mt-2">
-                Archive a program to preserve its data before starting a new cycle.
+                {viewOnly ? "Archived programs will appear here." : "Archive a program to preserve its data before starting a new cycle."}
               </p>
             </CardContent>
           </Card>
         )}
 
         {/* Archive Dialog */}
-        <Dialog open={showArchiveDialog} onOpenChange={setShowArchiveDialog}>
+        {!viewOnly && (<Dialog open={showArchiveDialog} onOpenChange={setShowArchiveDialog}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Archive a Program</DialogTitle>
@@ -155,7 +157,7 @@ export default function AdminArchives() {
               </Button>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
+        </Dialog>)}
 
         {/* View Archive Dialog */}
         <Dialog open={!!viewingArchive} onOpenChange={() => setViewingArchive(null)}>
@@ -221,7 +223,7 @@ export default function AdminArchives() {
                   </div>
                   {((archiveDetail.data as any).applications || []).length > 20 && (
                     <p className="text-xs text-muted-foreground mt-1">
-                      Showing 20 of {(archiveDetail.data as any).applications.length} applications. Export CSV for full data.
+                      Showing 20 of {(archiveDetail.data as any).applications.length} applications.{!viewOnly && " Export CSV for full data."}
                     </p>
                   )}
                 </div>

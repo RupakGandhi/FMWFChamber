@@ -29,8 +29,13 @@ const faqs: FAQItem[] = [
     category: "Programs",
   },
   {
-    question: "How do I assign reviewers to a program?",
-    answer: "Go to the program's Settings page and scroll to the 'Program Reviewers' section. Add reviewers by email — they'll receive an access link. You can also manage all reviewers from the Reviewers page in the sidebar.",
+    question: "How do I organize reviewers into teams?",
+    answer: "Under Reviewers, select Add Reviewer or Edit. Choose an existing team or type a new team name. Use Add another team if the same person reviews multiple programs. Changing a team only updates the directory. Existing assignments stay in place.",
+    category: "Reviewers",
+  },
+  {
+    question: "How do I assign a team and handle conflicts?",
+    answer: "Open the program's Applications tab and select the applications that need the same reviewers. Choose Assign, filter by team, and use Select team or check individual names. Uncheck anyone with a conflict before confirming. If a conflict applies to just one application, assign that application separately. Use Reviewer Progress to check workloads.",
     category: "Reviewers",
   },
   {

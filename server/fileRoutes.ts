@@ -1,6 +1,7 @@
 import express, { type Express, type Request, type Response } from "express";
 import { nanoid } from "nanoid";
 import * as db from "./db";
+import { isViewOnlyStaff } from "./nativeAuth";
 import { sdk } from "./_core/sdk";
 import { allowedFileTypes, fileExtension, MAX_UPLOAD_MB } from "../shared/formLogic";
 
@@ -61,7 +62,7 @@ async function canDownload(req: Request, applicationId: number) {
   }
   try {
     const user = await sdk.authenticateRequest(req);
-    if (user.role !== "admin") return false;
+    if (user.role !== "admin") return isViewOnlyStaff(user);
     if (user.loginMethod !== "native") return true;
     return user.isActive && !user.mustChangePassword;
   } catch {

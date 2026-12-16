@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { ListOrdered, ClipboardCheck, Users, Download, FileEdit, Trophy, Hourglass } from "lucide-react";
@@ -10,9 +11,10 @@ interface ProgramSubNavProps {
 
 export default function ProgramSubNav({ programId, programType, activeTab }: ProgramSubNavProps) {
   const pid = programId;
+  const viewOnly = useStaffViewOnly();
 
   const tabs = [
-    { id: 'form-builder', label: 'Form Builder', icon: FileEdit, href: `/admin/programs/${pid}` },
+    { id: 'form-builder', label: viewOnly ? 'Program Details' : 'Form Builder', icon: FileEdit, href: `/admin/programs/${pid}` },
     { id: 'applications', label: 'Applications', icon: ListOrdered, href: `/admin/programs/${pid}/applications` },
     { id: 'unfinished', label: 'Unfinished', icon: Hourglass, href: `/admin/programs/${pid}/unfinished` },
     ...(programType === 'registration' ? [
@@ -22,7 +24,7 @@ export default function ProgramSubNav({ programId, programType, activeTab }: Pro
     ...(programType === 'awards' ? [
       { id: 'top-nominees', label: 'Top Nominees', icon: Trophy, href: `/admin/programs/${pid}/top-nominees` },
     ] : []),
-    { id: 'export', label: 'Export', icon: Download, href: `/admin/programs/${pid}/export` },
+    ...(!viewOnly ? [{ id: 'export', label: 'Export', icon: Download, href: `/admin/programs/${pid}/export` }] : []),
   ];
 
   return (

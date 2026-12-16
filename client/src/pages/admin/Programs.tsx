@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,6 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export default function AdminPrograms() {
+  const viewOnly = useStaffViewOnly();
   const [, setLocation] = useLocation();
   const [createOpen, setCreateOpen] = useState(false);
   const [newProgram, setNewProgram] = useState({
@@ -124,9 +126,9 @@ export default function AdminPrograms() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold">Programs</h1>
-            <p className="text-sm text-muted-foreground">Create and manage application programs</p>
+            <p className="text-sm text-muted-foreground">{viewOnly ? "Browse application programs" : "Create and manage application programs"}</p>
           </div>
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          {!viewOnly && (<Dialog open={createOpen} onOpenChange={setCreateOpen}>
             <DialogTrigger asChild>
               <Button className="w-full sm:w-auto">
                 <Plus className="h-4 w-4 mr-2" />
@@ -212,10 +214,10 @@ export default function AdminPrograms() {
                 </Button>
               </DialogFooter>
             </DialogContent>
-          </Dialog>
+          </Dialog>)}
         </div>
 
-        <Dialog open={copyTarget !== null} onOpenChange={(open) => !open && setCopyTarget(null)}>
+        {!viewOnly && (<Dialog open={copyTarget !== null} onOpenChange={(open) => !open && setCopyTarget(null)}>
           <DialogContent className="sm:max-w-lg">
             <DialogHeader>
               <DialogTitle>Copy as New Program</DialogTitle>
@@ -266,7 +268,7 @@ export default function AdminPrograms() {
               </Button>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
+        </Dialog>)}
 
         {isLoading ? (
           <div className="space-y-4">
@@ -280,12 +282,12 @@ export default function AdminPrograms() {
               <FileText className="h-10 w-10 sm:h-12 sm:w-12 text-muted-foreground mb-4" />
               <h3 className="font-semibold mb-2 text-center">No Programs Yet</h3>
               <p className="text-sm text-muted-foreground mb-4 text-center">
-                Create your first program to start accepting applications.
+                {viewOnly ? "Programs will appear here when they are created." : "Create your first program to start accepting applications."}
               </p>
-              <Button onClick={() => setCreateOpen(true)}>
+              {!viewOnly && (<Button onClick={() => setCreateOpen(true)}>
                 <Plus className="h-4 w-4 mr-2" />
                 Create Program
-              </Button>
+              </Button>)}
             </CardContent>
           </Card>
         ) : (
@@ -309,7 +311,7 @@ export default function AdminPrograms() {
                         )}
                       </CardDescription>
                     </div>
-                    <DropdownMenu>
+                    {!viewOnly && (<DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" className="shrink-0">
                           <MoreHorizontal className="h-4 w-4" />
@@ -356,7 +358,7 @@ export default function AdminPrograms() {
                           </DropdownMenuItem>
                         )}
                       </DropdownMenuContent>
-                    </DropdownMenu>
+                    </DropdownMenu>)}
                   </div>
                 </CardHeader>
                 <CardContent>
@@ -364,7 +366,7 @@ export default function AdminPrograms() {
                     <Link href={`/admin/programs/${program.id}`}>
                       <Button variant="outline" size="sm" className="text-xs sm:text-sm">
                         <FileEdit className="h-3 w-3 sm:h-4 sm:w-4 mr-1 sm:mr-2" />
-                        Form Builder
+                        {viewOnly ? "Program Details" : "Form Builder"}
                       </Button>
                     </Link>
                     <Link href={`/admin/programs/${program.id}/applications`}>
@@ -373,18 +375,18 @@ export default function AdminPrograms() {
                         Applications
                       </Button>
                     </Link>
-                    <Link href={`/admin/programs/${program.id}/settings`}>
+                    {!viewOnly && (<Link href={`/admin/programs/${program.id}/settings`}>
                       <Button variant="outline" size="sm" className="text-xs sm:text-sm">
                         <Settings2 className="h-3 w-3 sm:h-4 sm:w-4 mr-1 sm:mr-2" />
                         Settings
                       </Button>
-                    </Link>
-                    <Link href={`/admin/programs/${program.id}/email-templates`}>
+                    </Link>)}
+                    {!viewOnly && (<Link href={`/admin/programs/${program.id}/email-templates`}>
                       <Button variant="outline" size="sm" className="text-xs sm:text-sm">
                         <Mail className="h-3 w-3 sm:h-4 sm:w-4 mr-1 sm:mr-2" />
                         Email Templates
                       </Button>
-                    </Link>
+                    </Link>)}
                     <Button 
                       variant="outline" 
                       size="sm"
@@ -405,7 +407,7 @@ export default function AdminPrograms() {
         )}
       </div>
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+      {!viewOnly && (<AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Permanently delete "{deleteTarget?.name}"?</AlertDialogTitle>
@@ -428,7 +430,7 @@ export default function AdminPrograms() {
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
-      </AlertDialog>
+      </AlertDialog>)}
     </AdminLayout>
   );
 }

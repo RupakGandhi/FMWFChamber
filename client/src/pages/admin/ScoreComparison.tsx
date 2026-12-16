@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { questionCommentEntries, ratedCriteria, resolveCriteria } from "@shared/reviewRubric";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ const escapeHtml = (value: string) => value
   .replace(/>/g, '&gt;');
 
 export default function ScoreComparison() {
+  const viewOnly = useStaffViewOnly();
   const { programId, id } = useParams<{ programId: string; id: string }>();
   const pid = parseInt(programId || '0');
   const appId = parseInt(id || '0');
@@ -439,11 +441,11 @@ export default function ScoreComparison() {
               <Star className="h-12 w-12 text-muted-foreground/50 mx-auto mb-4" />
               <h3 className="text-lg font-semibold mb-2">No Reviews Yet</h3>
               <p className="text-muted-foreground mb-4">
-                This application hasn't been reviewed yet. Assign reviewers to start collecting scores.
+                {viewOnly ? "No scores have been submitted for this application." : "This application hasn't been reviewed yet. Assign reviewers to start collecting scores."}
               </p>
-              <Link href={`/admin/programs/${pid}/applications/${appId}`}>
+              {!viewOnly && (<Link href={`/admin/programs/${pid}/applications/${appId}`}>
                 <Button>Assign Reviewers</Button>
-              </Link>
+              </Link>)}
             </CardContent>
           </Card>
         )}

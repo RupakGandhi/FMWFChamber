@@ -2,7 +2,7 @@ import { eq, and, desc, asc, sql, inArray, gte, isNull, lt, ne } from "drizzle-o
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql, { TypeCastField, TypeCastNext } from "mysql2";
 import {
-  InsertUser, users,
+  InsertUser, users, User, systemSettings,
   programs, InsertProgram, Program,
   applications, InsertApplication, Application,
   reviewers, InsertReviewer, Reviewer,
@@ -21,6 +21,7 @@ import {
   applicationFiles,
   applicationDrafts, ApplicationDraft
 } from "../drizzle/schema";
+import { TRPCError } from "@trpc/server";
 import { ENV } from './_core/env';
 import { nanoid } from 'nanoid';
 
@@ -186,18 +187,31 @@ export async function upsertUser(user: InsertUser): Promise<void> {
   }
 }
 
+// Explicit grants are tied to an immutable staff identity. A generic user or a
+// previous account with the same username must never inherit dashboard access.
+const staffGrantKey = (openId: string) => `staff.viewOnly:${openId}`;
+
+async function withStaffAccess(database: ReturnType<typeof drizzle>, row: User | undefined) {
+  if (!row) return undefined;
+  const user = hydrateJsonFields(row, USER_JSON_FIELDS);
+  if (user.loginMethod !== "native" || user.role !== "user") return user;
+  const [grant] = await database.select({ id: systemSettings.id }).from(systemSettings)
+    .where(eq(systemSettings.key, staffGrantKey(user.openId))).limit(1);
+  return { ...user, viewOnly: !!grant };
+}
+
 export async function getUserByOpenId(openId: string) {
   const db = await getDb();
   if (!db) return undefined;
   const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
-  return result.length > 0 ? hydrateJsonFields(result[0], USER_JSON_FIELDS) : undefined;
+  return withStaffAccess(db, result[0]);
 }
 
 export async function getUserByUsername(username: string) {
   const db = await getDb();
   if (!db) return undefined;
   const result = await db.select().from(users).where(eq(users.username, username)).limit(1);
-  return result[0] ? hydrateJsonFields(result[0], USER_JSON_FIELDS) : undefined;
+  return withStaffAccess(db, result[0]);
 }
 
 export async function listNativeStaffUsers() {
@@ -210,6 +224,7 @@ export async function listNativeStaffUsers() {
       name: users.name,
       email: users.email,
       role: users.role,
+      viewOnly: sql<boolean>`${users.role} = 'user' AND ${systemSettings.id} IS NOT NULL`.mapWith(Boolean),
       isActive: users.isActive,
       mustChangePassword: users.mustChangePassword,
       failedLoginAttempts: users.failedLoginAttempts,
@@ -219,6 +234,7 @@ export async function listNativeStaffUsers() {
       createdAt: users.createdAt,
     })
     .from(users)
+    .leftJoin(systemSettings, eq(systemSettings.key, sql`CONCAT('staff.viewOnly:', ${users.openId})`))
     .where(eq(users.loginMethod, "native"))
     .orderBy(asc(users.name), asc(users.username));
 }
@@ -230,25 +246,32 @@ export async function createNativeStaffUser(input: {
   email: string;
   role: "admin" | "user";
   mustChangePassword?: boolean;
+  viewOnly?: boolean;
 }) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  const result = await db.insert(users).values({
-    openId: `native:${nanoid(32)}`,
-    username: input.username,
-    passwordHash: input.passwordHash,
-    name: input.name,
-    email: input.email,
-    loginMethod: "native",
-    role: input.role,
-    isActive: true,
-    mustChangePassword: input.mustChangePassword ?? true,
-    failedLoginAttempts: 0,
-    lockedUntil: null,
-    passwordUpdatedAt: new Date(),
-    lastSignedIn: new Date("2000-01-01T00:00:00.000Z"),
+  const openId = `native:${nanoid(32)}`;
+  return db.transaction(async tx => {
+    const result = await tx.insert(users).values({
+      openId,
+      username: input.username,
+      passwordHash: input.passwordHash,
+      name: input.name,
+      email: input.email,
+      loginMethod: "native",
+      role: input.viewOnly ? "user" : input.role,
+      isActive: true,
+      mustChangePassword: input.mustChangePassword ?? true,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+      passwordUpdatedAt: new Date(),
+      lastSignedIn: new Date("2000-01-01T00:00:00.000Z"),
+    });
+    if (input.viewOnly) {
+      await tx.insert(systemSettings).values({ key: staffGrantKey(openId), value: true });
+    }
+    return result[0].insertId;
   });
-  return result[0].insertId;
 }
 
 export async function updateNativeStaffUser(id: number, values: Partial<InsertUser>) {
@@ -257,14 +280,50 @@ export async function updateNativeStaffUser(id: number, values: Partial<InsertUs
   await database.update(users).set(values).where(and(eq(users.id, id), eq(users.loginMethod, "native")));
 }
 
-export async function countActiveAdministrators() {
+type StaffChange =
+  | { action: "delete" }
+  | { action: "update"; name: string; email: string; isActive: boolean; viewOnly?: boolean };
+
+export async function changeStaffAccount(actor: User, id: number, change: StaffChange) {
   const database = await getDb();
-  if (!database) return 0;
-  const result = await database
-    .select({ count: sql<number>`count(*)` })
-    .from(users)
-    .where(and(eq(users.role, "admin"), eq(users.isActive, true)));
-  return Number(result[0]?.count || 0);
+  if (!database) throw new Error("Database not available");
+  await database.transaction(async tx => {
+    // Lock the same set in the same order for simultaneous removals or demotions.
+    const staff = await tx.select({
+      id: users.id, openId: users.openId, role: users.role, isActive: users.isActive,
+      mustChangePassword: users.mustChangePassword,
+    }).from(users).where(eq(users.loginMethod, "native")).orderBy(asc(users.id)).for("update");
+    const admins = staff.filter(account => account.role === "admin" && account.isActive);
+    if (actor.loginMethod === "native" && !admins.some(a => a.id === actor.id && !a.mustChangePassword)) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "Administrator access required." });
+    }
+    const target = staff.find(account => account.id === id);
+    if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Staff account not found." });
+    const removingAccess = change.action === "delete" || !change.isActive || change.viewOnly;
+    if (removingAccess && (actor.id === id || target.openId === ENV.ownerOpenId)) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "You cannot remove access for this administrator." });
+    }
+    if (removingAccess && target.role === "admin" && target.isActive && admins.length <= 1) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "At least one active administrator is required." });
+    }
+    const key = staffGrantKey(target.openId);
+    if (change.action === "delete") {
+      await tx.delete(systemSettings).where(eq(systemSettings.key, key));
+      await tx.delete(users).where(eq(users.id, id));
+      return;
+    }
+
+    const { action, viewOnly, ...profile } = change;
+    await tx.update(users).set({
+      ...profile,
+      role: viewOnly === undefined ? target.role : viewOnly ? "user" : "admin",
+    }).where(eq(users.id, id));
+    if (viewOnly === true) {
+      await tx.insert(systemSettings).values({ key, value: true }).onDuplicateKeyUpdate({ set: { value: true } });
+    } else if (viewOnly === false) {
+      await tx.delete(systemSettings).where(eq(systemSettings.key, key));
+    }
+  });
 }
 
 // Program queries
@@ -452,18 +511,44 @@ export async function rankApplicationsByProgram(programId: number) {
 }
 
 // Reviewer queries
-export async function createReviewer(reviewer: Omit<InsertReviewer, 'accessToken'>) {
+// One optional setting per reviewer keeps classifications independent from
+// application permissions. Existing reviewers without a setting have no teams.
+const reviewerTeamsKey = (id: number) => `reviewer.teams:${id}`;
+type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>["transaction"]>[0]>[0];
+
+async function saveReviewerTeams(tx: Transaction, id: number, teams: string[]) {
+  const key = reviewerTeamsKey(id);
+  if (!teams.length) {
+    await tx.delete(systemSettings).where(eq(systemSettings.key, key));
+    return;
+  }
+  await tx.insert(systemSettings).values({ key, value: teams })
+    .onDuplicateKeyUpdate({ set: { value: teams } });
+}
+
+export async function createReviewer(input: Omit<InsertReviewer, 'accessToken'> & { teams?: string[] }) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+  const { teams, ...reviewer } = input;
   const accessToken = nanoid(32);
-  const result = await db.insert(reviewers).values({ ...reviewer, accessToken });
-  return { id: result[0].insertId, accessToken };
+  return db.transaction(async tx => {
+    const [result] = await tx.insert(reviewers).values({ ...reviewer, accessToken });
+    if (teams?.length) await saveReviewerTeams(tx, result.insertId, teams);
+    return { id: result.insertId, accessToken };
+  });
 }
 
 export async function getReviewers() {
   const db = await getDb();
   if (!db) return [];
-  return db.select().from(reviewers).where(eq(reviewers.isActive, true)).orderBy(asc(reviewers.name));
+  const rows = await db.select({ reviewer: reviewers, membership: systemSettings.value })
+    .from(reviewers)
+    .leftJoin(systemSettings, eq(systemSettings.key, sql`CONCAT('reviewer.teams:', ${reviewers.id})`))
+    .where(eq(reviewers.isActive, true)).orderBy(asc(reviewers.name));
+  return rows.map(({ reviewer, membership }) => {
+    const teams = typeof membership === 'string' ? parseJsonColumn(membership) : membership;
+    return { ...reviewer, teams: Array.isArray(teams) ? teams.filter((t): t is string => typeof t === "string") : [] };
+  });
 }
 
 export async function getReviewerByToken(token: string) {
@@ -485,33 +570,34 @@ export async function getReviewerById(id: number) {
   return result[0];
 }
 
-export async function updateReviewer(id: number, data: Partial<InsertReviewer>) {
+export async function updateReviewer(id: number, data: Partial<InsertReviewer> & { teams?: string[] }) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.update(reviewers).set(data).where(eq(reviewers.id, id));
+  const { teams, ...profile } = data;
+  await db.transaction(async tx => {
+    const [reviewer] = await tx.select({ id: reviewers.id }).from(reviewers)
+      .where(eq(reviewers.id, id)).for("update");
+    if (!reviewer) throw new TRPCError({ code: "NOT_FOUND", message: "Reviewer not found." });
+    if (Object.keys(profile).length) await tx.update(reviewers).set(profile).where(eq(reviewers.id, id));
+    if (teams !== undefined) await saveReviewerTeams(tx, id, teams);
+  });
 }
 
 export async function deleteReviewer(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  // First delete all assignments for this reviewer
-  await db.delete(reviewerAssignments).where(eq(reviewerAssignments.reviewerId, id));
-  // Then delete the reviewer
-  await db.delete(reviewers).where(eq(reviewers.id, id));
+  await db.transaction(async tx => {
+    await tx.select({ id: reviewers.id }).from(reviewers).where(eq(reviewers.id, id)).for("update");
+    await tx.delete(reviewerAssignments).where(eq(reviewerAssignments.reviewerId, id));
+    await tx.delete(systemSettings).where(eq(systemSettings.key, reviewerTeamsKey(id)));
+    await tx.delete(reviewers).where(eq(reviewers.id, id));
+  });
 }
 
 // Assignment queries
 export async function assignReviewerToApplication(assignment: InsertReviewerAssignment) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  const existing = await db.select().from(reviewerAssignments)
-    .where(and(
-      eq(reviewerAssignments.reviewerId, assignment.reviewerId),
-      eq(reviewerAssignments.applicationId, assignment.applicationId)
-    )).limit(1);
-  if (existing.length > 0) return existing[0].id;
-  const result = await db.insert(reviewerAssignments).values(assignment);
-  return result[0].insertId;
+  const result = await bulkAssignReviewers(assignment.programId, [assignment.applicationId], [assignment.reviewerId], assignment);
+  return result.assignmentId;
 }
 
 export async function getAssignmentsByReviewer(reviewerId: number, programId?: number) {
@@ -540,19 +626,57 @@ export async function updateAssignment(id: number, data: Partial<InsertReviewerA
   await db.update(reviewerAssignments).set(data).where(eq(reviewerAssignments.id, id));
 }
 
-export async function bulkAssignReviewers(programId: number, applicationIds: number[], reviewerIds: number[]) {
+export async function bulkAssignReviewers(
+  programId: number,
+  applicationIds: number[],
+  reviewerIds: number[],
+  singleAssignment?: InsertReviewerAssignment,
+) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  const assignments: InsertReviewerAssignment[] = [];
-  for (const appId of applicationIds) {
-    for (const revId of reviewerIds) {
-      assignments.push({ programId, applicationId: appId, reviewerId: revId });
+  const apps = Array.from(new Set(applicationIds));
+  const members = Array.from(new Set(reviewerIds));
+  if (!apps.length || !members.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Select at least one application and one reviewer." });
+
+  return db.transaction(async tx => {
+    // Both assignment entry points lock the same program before reading existing
+    // pairs. A retry sees the previous transaction's committed work.
+    const [program] = await tx.select({ name: programs.name, emailConfig: programs.emailConfig })
+      .from(programs).where(eq(programs.id, programId)).for("update");
+    if (!program) throw new TRPCError({ code: "NOT_FOUND", message: "Program not found." });
+
+    const matchingApps = await tx.select({ id: applications.id }).from(applications)
+      .where(and(eq(applications.programId, programId), inArray(applications.id, apps))).orderBy(asc(applications.id)).for("update");
+    if (matchingApps.length !== apps.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Every selected application must belong to this program." });
+
+    const activeReviewers = await tx.select({ id: reviewers.id, name: reviewers.name, email: reviewers.email, accessToken: reviewers.accessToken })
+      .from(reviewers).where(and(inArray(reviewers.id, members), eq(reviewers.isActive, true))).orderBy(asc(reviewers.id)).for("update");
+    if (activeReviewers.length !== members.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Every selected reviewer must exist and be active." });
+
+    const existing = await tx.select({ id: reviewerAssignments.id, applicationId: reviewerAssignments.applicationId, reviewerId: reviewerAssignments.reviewerId })
+      .from(reviewerAssignments).where(and(inArray(reviewerAssignments.applicationId, apps), inArray(reviewerAssignments.reviewerId, members)));
+    const existingPairs = new Set(existing.map(row => `${row.applicationId}:${row.reviewerId}`));
+    const newRows: InsertReviewerAssignment[] = [];
+    const recipients = [];
+    for (const reviewer of activeReviewers) {
+      const start = newRows.length;
+      for (const applicationId of apps) {
+        if (!existingPairs.has(`${applicationId}:${reviewer.id}`)) {
+          newRows.push({ ...singleAssignment, programId, applicationId, reviewerId: reviewer.id });
+        }
+      }
+      const applicationCount = newRows.length - start;
+      if (applicationCount) recipients.push({ ...reviewer, applicationCount });
     }
-  }
-  if (assignments.length > 0) {
-    await db.insert(reviewerAssignments).values(assignments).onDuplicateKeyUpdate({ set: { status: 'pending' } });
-  }
-  return assignments.length;
+
+    // A single-assignment caller receives the existing ID on repeated requests.
+    let assignmentId = existing[0]?.id;
+    for (let offset = 0; offset < newRows.length; offset += 1000) {
+      const result = await tx.insert(reviewerAssignments).values(newRows.slice(offset, offset + 1000));
+      assignmentId ??= result[0].insertId;
+    }
+    return { count: newRows.length, assignmentId, program: hydrateJsonFields(program, ["emailConfig"]), recipients };
+  });
 }
 
 export async function unassignReviewerFromApplication(reviewerId: number, applicationId: number) {
@@ -1115,7 +1239,7 @@ export async function getUserById(id: number) {
   const db = await getDb();
   if (!db) return undefined;
   const result = await db.select().from(users).where(eq(users.id, id)).limit(1);
-  return result[0] ? hydrateJsonFields(result[0], USER_JSON_FIELDS) : undefined;
+  return withStaffAccess(db, result[0]);
 }
 
 // Application management (delete, bulk delete, reset)

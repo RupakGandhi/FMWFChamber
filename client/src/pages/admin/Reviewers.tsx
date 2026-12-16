@@ -7,11 +7,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { trpc } from "@/lib/trpc";
 import { Plus, Copy, Trash2, ExternalLink, Mail, Users } from "lucide-react";
 import { toast } from "sonner";
+import { ReviewerTeamsInput, TeamFilter, belongsToTeam, reviewerTeamNames } from "@/components/ReviewerTeams";
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import AdminLayout from "./AdminLayout";
 
 export default function AdminReviewers() {
+  const viewOnly = useStaffViewOnly();
+  const [teamFilter, setTeamFilter] = useState('');
+  const [editId, setEditId] = useState<number | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [newReviewer, setNewReviewer] = useState({ name: '', email: '' });
+  const [newReviewer, setNewReviewer] = useState({ name: '', email: '', teams: [] as string[] });
 
   const { data: reviewers, isLoading, refetch } = trpc.reviewers.list.useQuery();
   
@@ -19,7 +24,7 @@ export default function AdminReviewers() {
     onSuccess: () => {
       toast.success('Reviewer added successfully');
       setCreateOpen(false);
-      setNewReviewer({ name: '', email: '' });
+      setNewReviewer({ name: '', email: '', teams: [] as string[] });
       refetch();
     },
     onError: (error) => toast.error(error.message)
@@ -28,24 +33,38 @@ export default function AdminReviewers() {
   const updateMutation = trpc.reviewers.update.useMutation({
     onSuccess: () => {
       toast.success('Reviewer updated');
+      setCreateOpen(false);
       refetch();
-    }
+    },
+    onError: (error) => toast.error(error.message),
   });
 
   const regenerateTokenMutation = trpc.reviewers.regenerateToken.useMutation({
     onSuccess: () => {
       toast.success('New access link generated');
       refetch();
-    }
+    },
+    onError: (error) => toast.error(error.message),
   });
 
   const handleCreate = () => {
-    if (!newReviewer.name || !newReviewer.email) {
+    if (!newReviewer.name.trim() || !newReviewer.email.trim()) {
       toast.error('Please fill in all fields');
       return;
     }
-    createMutation.mutate(newReviewer);
+    const details = { name: newReviewer.name.trim(), email: newReviewer.email.trim(), teams: reviewerTeamNames([newReviewer]) };
+    if (editId === null) createMutation.mutate(details);
+    else updateMutation.mutate({ id: editId, ...details });
   };
+
+  const startAdd = () => {
+    setNewReviewer({ name: '', email: '', teams: [] });
+    setEditId(null);
+    setCreateOpen(true);
+  };
+  const teams = reviewerTeamNames(reviewers);
+  const currentTeam = teams.includes(teamFilter) ? teamFilter : "";
+  const filtered = reviewers?.filter(reviewer => belongsToTeam(reviewer, currentTeam));
 
   const copyLink = (token: string) => {
     const link = `${window.location.origin}/review/${token}`;
@@ -61,18 +80,18 @@ export default function AdminReviewers() {
             <h1 className="text-xl sm:text-2xl font-bold">Reviewers</h1>
             <p className="text-sm text-muted-foreground">Manage reviewers and their access links</p>
           </div>
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          {!viewOnly && <Dialog open={createOpen} onOpenChange={setCreateOpen}>
             <DialogTrigger asChild>
-              <Button className="w-full sm:w-auto">
+              <Button className="w-full sm:w-auto" onClick={startAdd}>
                 <Plus className="h-4 w-4 mr-2" />
                 Add Reviewer
               </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-md">
+            <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
               <DialogHeader>
-                <DialogTitle>Add New Reviewer</DialogTitle>
+                <DialogTitle>{editId === null ? "Add Reviewer" : "Edit Reviewer"}</DialogTitle>
                 <DialogDescription>
-                  Add a reviewer and generate a secure access link. No account creation required.
+                  Team membership is shared across programs. Choose reviewers separately when assigning applications.
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-4 py-4">
@@ -95,15 +114,16 @@ export default function AdminReviewers() {
                     onChange={(e) => setNewReviewer({ ...newReviewer, email: e.target.value })}
                   />
                 </div>
+                <ReviewerTeamsInput teams={newReviewer.teams} options={teams} onChange={teams => setNewReviewer({ ...newReviewer, teams })} />
               </div>
               <DialogFooter className="flex-col sm:flex-row gap-2">
                 <Button variant="outline" onClick={() => setCreateOpen(false)} className="w-full sm:w-auto">Cancel</Button>
-                <Button onClick={handleCreate} disabled={createMutation.isPending} className="w-full sm:w-auto">
-                  {createMutation.isPending ? 'Adding...' : 'Add Reviewer'}
+                <Button onClick={handleCreate} disabled={createMutation.isPending || updateMutation.isPending} className="w-full sm:w-auto">
+                  {createMutation.isPending || updateMutation.isPending ? 'Saving...' : editId === null ? 'Add Reviewer' : 'Save Changes'}
                 </Button>
               </DialogFooter>
             </DialogContent>
-          </Dialog>
+          </Dialog>}
         </div>
 
         {/* Info Card */}
@@ -114,14 +134,14 @@ export default function AdminReviewers() {
               <div>
                 <h3 className="font-semibold text-blue-900 text-sm sm:text-base">How Reviewer Access Works</h3>
                 <p className="text-xs sm:text-sm text-blue-700 mt-1">
-                  Each reviewer gets a unique secure link. They can access their assigned applications 
-                  without creating an account. Share the link via email or copy it directly.
+                  Teams help staff find reviewers. Each reviewer can open only the applications assigned to them using their secure link.
                 </p>
               </div>
             </div>
           </CardContent>
         </Card>
 
+        <TeamFilter options={teams} value={currentTeam} onChange={setTeamFilter} />
         {isLoading ? (
           <div className="space-y-4">
             {[1, 2, 3].map(i => (
@@ -136,15 +156,15 @@ export default function AdminReviewers() {
               <p className="text-sm text-muted-foreground mb-4 text-center">
                 Add reviewers to start assigning applications for review.
               </p>
-              <Button onClick={() => setCreateOpen(true)}>
+              {!viewOnly && <Button onClick={startAdd}>
                 <Plus className="h-4 w-4 mr-2" />
                 Add First Reviewer
-              </Button>
+              </Button>}
             </CardContent>
           </Card>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {reviewers?.map(reviewer => (
+            {filtered?.map(reviewer => (
               <Card key={reviewer.id}>
                 <CardHeader className="pb-2">
                   <div className="flex items-start justify-between gap-2">
@@ -167,11 +187,18 @@ export default function AdminReviewers() {
                     <div className="text-xs sm:text-sm text-muted-foreground">
                       Added {new Date(reviewer.createdAt).toLocaleDateString()}
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    {!!reviewer.teams?.length && <p className="text-sm">{reviewer.teams.join(" · ")}</p>}
+                    {!viewOnly && <div className="flex flex-wrap gap-2">
+                      <Button variant="outline" size="sm" onClick={() => {
+                        setEditId(reviewer.id);
+                        setNewReviewer({ name: reviewer.name, email: reviewer.email, teams: reviewer.teams ?? [] });
+                        setCreateOpen(true);
+                      }}>Edit</Button>
                       <Button 
                         variant="outline" 
                         size="sm"
-                        onClick={() => copyLink(reviewer.accessToken)}
+                        disabled={!reviewer.accessToken}
+                        onClick={() => reviewer.accessToken && copyLink(reviewer.accessToken)}
                         className="text-xs sm:text-sm"
                       >
                         <Copy className="h-3 w-3 sm:h-4 sm:w-4 mr-1" />
@@ -180,6 +207,7 @@ export default function AdminReviewers() {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={!reviewer.accessToken}
                         onClick={() => window.open(`/review/${reviewer.accessToken}`, '_blank')}
                         className="text-xs sm:text-sm"
                       >
@@ -206,7 +234,7 @@ export default function AdminReviewers() {
                       >
                         <Trash2 className="h-3 w-3 sm:h-4 sm:w-4" />
                       </Button>
-                    </div>
+                    </div>}
                   </div>
                 </CardContent>
               </Card>

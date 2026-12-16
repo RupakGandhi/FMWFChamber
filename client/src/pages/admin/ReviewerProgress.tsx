@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -12,6 +13,7 @@ import {
 import AdminLayout from "./AdminLayout";
 
 export default function ReviewerProgress() {
+  const viewOnly = useStaffViewOnly();
   const { data: progress, isLoading, refetch } = trpc.reviewers.progress.useQuery();
   const { data: programs } = trpc.programs.list.useQuery();
 
@@ -138,10 +140,10 @@ export default function ReviewerProgress() {
                 <Users className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
                 <h3 className="font-semibold mb-2">No Reviewers Found</h3>
                 <p className="text-sm text-muted-foreground mb-4">
-                  Add reviewers and assign them to applications to see progress here.
+                  {viewOnly ? "Reviewer progress appears here once applications are assigned." : "Add reviewers and assign them to applications to see progress here."}
                 </p>
                 <Link href="/admin/reviewers">
-                  <Button>Manage Reviewers</Button>
+                  <Button>{viewOnly ? "View Reviewers" : "Manage Reviewers"}</Button>
                 </Link>
               </div>
             ) : (
@@ -220,10 +222,10 @@ export default function ReviewerProgress() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   <Users className="h-5 w-5" />
-                  Manage Reviewers
+                  {viewOnly ? "View Reviewers" : "Manage Reviewers"}
                 </CardTitle>
                 <CardDescription>
-                  Add new reviewers, regenerate access links, or deactivate reviewers
+                  {viewOnly ? "View reviewers and their progress." : "Add new reviewers, regenerate access links, or deactivate reviewers"}
                 </CardDescription>
               </CardHeader>
             </Card>
@@ -236,7 +238,7 @@ export default function ReviewerProgress() {
                   View Applications
                 </CardTitle>
                 <CardDescription>
-                  Assign more applications to reviewers or view submission details
+                  {viewOnly ? "View submitted applications." : "Assign more applications to reviewers or view submission details"}
                 </CardDescription>
               </CardHeader>
             </Card>
