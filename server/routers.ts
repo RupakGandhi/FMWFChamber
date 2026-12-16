@@ -7,7 +7,7 @@ import { TRPCError } from "@trpc/server";
 import * as db from "./db";
 import { notifyApplicationSubmitted, notifyReviewerAssigned, notifyReviewerUnassigned, notifyStatusChanged, generateReviewerAssignmentEmail, generateApplicationConfirmationEmail, generateStatusUpdateEmail, defaultTemplates, replaceTemplateVariables } from "./emailNotifications";
 import { getSmtpConfig, saveSmtpConfig, testSmtpConnection } from "./smtpService";
-import { FormConfig, ScoringConfig, EmailConfig, ProgramSettings, CriteriaScore, SmtpConfig } from "../drizzle/schema";
+import { FormConfig, ScoringConfig, EmailConfig, ProgramSettings, CriteriaScore, SmtpConfig, type Archive, type Application } from "../drizzle/schema";
 import { categoryChoices, describeEntry, DEFAULT_RESTRICTION_YEARS, eligibleAgainYear, findRestrictions, resolveCategoryId } from "../shared/awardEligibility";
 import { isChoiceField } from "../shared/formBuilder";
 import { isDisplayOnly, isUploadedFile, visibleFields, withoutHiddenAnswers } from "../shared/formLogic";
@@ -17,7 +17,7 @@ import { cleanDraftAnswers, sendDraftEmail } from "./applicationDrafts";
 import { isSmtpEnabled } from "./smtpService";
 import { nanoid } from "nanoid";
 import { cleanQuestionComments, minScoreOf, ratedCriteria, resolveCriteria } from "../shared/reviewRubric";
-import { generateTemporaryPassword, hashPassword, normalizeUsername, validatePasswordPolicy, validateUsername, verifyPassword } from "./nativeAuth";
+import { isViewOnlyStaff, generateTemporaryPassword, hashPassword, normalizeUsername, validatePasswordPolicy, validateUsername, verifyPassword } from "./nativeAuth";
 
 const DUMMY_NATIVE_PASSWORD_HASH = hashPassword("NativeAuthDummy!12345");
 const NATIVE_LOGIN_MAX_FAILURES = 5;
@@ -25,19 +25,56 @@ const NATIVE_LOGIN_LOCK_MS = 15 * 60 * 1000;
 const NATIVE_SESSION_MS = 12 * 60 * 60 * 1000;
 const nativeSessionAppId = () => process.env.SESSION_APP_ID || process.env.VITE_APP_ID || "fmwf-chamber-apps";
 
-// Admin-only procedure
-const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
+// Staff reads are opt-in. Management operations remain restricted to administrators.
+const activeStaff = protectedProcedure.use(({ ctx, next }) => {
   if (ctx.user.loginMethod === "native" && !ctx.user.isActive) {
     throw new TRPCError({ code: "FORBIDDEN", message: "This staff account is inactive." });
   }
   if (ctx.user.loginMethod === "native" && ctx.user.mustChangePassword) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Password change required before administrator access." });
   }
+  return next({ ctx });
+});
+
+const staffReadProcedure = activeStaff.use(({ ctx, type, next }) => {
+  if (type !== "query" || (ctx.user.role !== "admin" && !isViewOnlyStaff(ctx.user))) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Staff access required." });
+  }
+  return next({ ctx });
+});
+
+const adminProcedure = activeStaff.use(({ ctx, next }) => {
   if (ctx.user.role !== 'admin') {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'Admin access required' });
   }
   return next({ ctx });
 });
+
+const reviewerTeams = z.array(z.string().trim().max(100)).max(100).transform(values => {
+  const unique = new Map<string, string>();
+  for (const value of values) {
+    const name = value.replace(/\s+/g, " ");
+    if (name && !unique.has(name.toLowerCase())) unique.set(name.toLowerCase(), name);
+  }
+  return Array.from(unique.values());
+}).optional();
+
+function viewApplication<T extends Application>({ participantAccessToken, ...application }: T) {
+  return { ...application, participantAccessToken: undefined };
+}
+
+// The archive screen needs counts and a short list, never historical access links.
+function viewArchive(archive: Archive) {
+  const data = archive.data;
+  if (!data) return archive;
+  return { ...archive, data: {
+    applications: (data.applications ?? []).map(({ applicantName, applicantEmail, submittedAt, status }) =>
+      ({ applicantName, applicantEmail, submittedAt, status })),
+    scores: (data.scores ?? []).map(({ id }) => ({ id })),
+    reviewers: (data.reviewers ?? []).map(({ id }) => ({ id })),
+    assignments: (data.assignments ?? []).map(({ id }) => ({ id })),
+  } };
+}
 
 const staffDraftScope = z.enum(['program-editor', 'program-settings', 'email-templates']);
 
@@ -236,6 +273,7 @@ export const appRouter = router({
       email: ctx.user.email,
       loginMethod: ctx.user.loginMethod,
       role: ctx.user.role,
+      viewOnly: isViewOnlyStaff(ctx.user),
       isActive: ctx.user.isActive,
       mustChangePassword: ctx.user.mustChangePassword,
       lastSignedIn: ctx.user.lastSignedIn,
@@ -374,6 +412,7 @@ export const appRouter = router({
       name: z.string().min(2).max(255),
       email: z.string().email(),
       temporaryPassword: z.string().min(12).max(128).optional(),
+      viewOnly: z.boolean().optional(),
     })).mutation(async ({ input }) => {
       const username = normalizeUsername(input.username);
       const usernameError = validateUsername(username);
@@ -390,33 +429,28 @@ export const appRouter = router({
         name: input.name.trim(),
         email: input.email.trim().toLowerCase(),
         role: "admin",
+        viewOnly: input.viewOnly,
         mustChangePassword: true,
       });
       return { id, username, temporaryPassword };
     }),
 
     update: adminProcedure.input(z.object({
-      id: z.number(),
-      name: z.string().min(2).max(255),
-      email: z.string().email(),
+      id: z.number().int().positive(),
+      name: z.string().trim().min(2).max(255),
+      email: z.string().trim().email(),
       isActive: z.boolean(),
+      viewOnly: z.boolean().optional(),
     })).mutation(async ({ input, ctx }) => {
-      const target = await db.getUserById(input.id);
-      if (!target || target.loginMethod !== "native") {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Native staff account not found." });
-      }
-      if (ctx.user.id === target.id && !input.isActive) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "You cannot deactivate your own administrator account." });
-      }
-      if (target.role === "admin" && target.isActive && !input.isActive && await db.countActiveAdministrators() <= 1) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "At least one active administrator is required." });
-      }
-      await db.updateNativeStaffUser(target.id, {
-        name: input.name.trim(),
-        email: input.email.trim().toLowerCase(),
-        role: "admin",
-        isActive: input.isActive,
+      const { id, ...profile } = input;
+      await db.changeStaffAccount(ctx.user, id, {
+        action: "update", ...profile, email: profile.email.toLowerCase(),
       });
+      return { success: true };
+    }),
+
+    delete: adminProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
+      await db.changeStaffAccount(ctx.user, input.id, { action: "delete" });
       return { success: true };
     }),
 
@@ -532,7 +566,7 @@ export const appRouter = router({
       };
     }),
 
-    list: adminProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
+    list: staffReadProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
       const program = await db.getProgramById(input.programId);
       if (!program) throw new TRPCError({ code: 'NOT_FOUND', message: 'Program not found' });
       const drafts = await db.getApplicationDrafts(input.programId);
@@ -637,7 +671,7 @@ export const appRouter = router({
   // Past winners and staff eligibility decisions. Kept apart from applicant flags, which
   // are email-based and used for Military no-show restrictions.
   awards: router({
-    listWins: adminProcedure.query(async () => {
+    listWins: staffReadProcedure.query(async () => {
       const wins = await db.getAwardWins();
       return wins.map(win => ({ ...win, eligibleAgainYear: eligibleAgainYear(win) }));
     }),
@@ -660,7 +694,7 @@ export const appRouter = router({
 
     // Lists a program's entries with any past win that may restrict them. Nothing here
     // rejects an entry or contacts anyone.
-    eligibilityCheck: adminProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
+    eligibilityCheck: staffReadProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
       const program = await db.getProgramById(input.programId);
       if (!program) throw new TRPCError({ code: 'NOT_FOUND', message: 'Program not found' });
       const [wins, data] = await Promise.all([db.getAwardWins(), db.getLeaderboardData(input.programId)]);
@@ -711,7 +745,7 @@ export const appRouter = router({
   }),
 
   leaderboards: router({
-    get: adminProcedure.input(z.object({
+    get: staffReadProcedure.input(z.object({
       programId: z.number(),
       category: z.string().optional(),
     })).query(async ({ input }) => {
@@ -741,18 +775,18 @@ export const appRouter = router({
   }),
 
   programs: router({
-    list: adminProcedure.input(z.object({ status: z.string().optional() }).optional()).query(async ({ input }) => {
+    list: staffReadProcedure.input(z.object({ status: z.string().optional() }).optional()).query(async ({ input }) => {
       return db.getPrograms(input?.status);
     }),
     
-    getById: adminProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
+    getById: staffReadProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
       return db.getProgramById(input.id);
     }),
     
     getBySlug: publicProcedure.input(z.object({ slug: z.string() })).query(async ({ input, ctx }) => {
       const program = await db.getProgramBySlug(input.slug);
       // Signed-in staff can preview a Draft; it stays hidden from everyone else.
-      const staffPreview = program?.status === 'draft' && ctx.user?.role === 'admin';
+      const staffPreview = program?.status === 'draft' && (ctx.user?.role === 'admin' || isViewOnlyStaff(ctx.user));
       if (!program || (program.status !== 'open' && program.status !== 'closed' && !staffPreview)) {
         return null;
       }
@@ -845,12 +879,12 @@ export const appRouter = router({
       return db.deleteProgramPermanently(input.id);
     }),
 
-    getStats: adminProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
+    getStats: staffReadProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
       return db.getProgramStats(input.id);
     }),
     
     // Get ticket stats for registration programs
-    getTicketStats: adminProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
+    getTicketStats: staffReadProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
       const program = await db.getProgramById(input.id);
       if (!program) return null;
       const settings = program.settings as any;
@@ -978,20 +1012,21 @@ export const appRouter = router({
     }),
     
     // Admin: list applications
-    list: adminProcedure.input(z.object({
+    list: staffReadProcedure.input(z.object({
       programId: z.number(),
       status: z.string().optional(),
-    })).query(async ({ input }) => {
-      return db.getApplicationsByProgram(input.programId, input.status);
+    })).query(async ({ input, ctx }) => {
+      const applications = await db.getApplicationsByProgram(input.programId, input.status);
+      return isViewOnlyStaff(ctx.user) ? applications.map(viewApplication) : applications;
     }),
     
     // Admin: get single application with full details
-    getById: adminProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
+    getById: staffReadProcedure.input(z.object({ id: z.number() })).query(async ({ input, ctx }) => {
       const app = await db.getApplicationById(input.id);
       if (!app) return null;
       const scores = await db.getScoresByApplication(input.id);
       const assignments = await db.getAssignmentsByApplication(input.id);
-      return { ...app, scores, assignments };
+      return { ...(isViewOnlyStaff(ctx.user) ? viewApplication(app) : app), scores, assignments };
     }),
     
     // Admin: update application status (auto-sends approval email with participant form link)
@@ -1113,11 +1148,14 @@ export const appRouter = router({
 
   // Reviewer management (admin)
   reviewers: router({
-    list: adminProcedure.query(async () => {
-      return db.getReviewers();
+    list: staffReadProcedure.query(async ({ ctx }) => {
+      const reviewers = await db.getReviewers();
+      if (!isViewOnlyStaff(ctx.user)) return reviewers;
+      return reviewers.map(({ accessToken, ...reviewer }) => ({ ...reviewer, accessToken: undefined }));
     }),
     
     create: adminProcedure.input(z.object({
+      teams: reviewerTeams,
       name: z.string().min(1),
       email: z.string().email(),
     })).mutation(async ({ input }) => {
@@ -1127,6 +1165,7 @@ export const appRouter = router({
     
     update: adminProcedure.input(z.object({
       id: z.number(),
+      teams: reviewerTeams,
       name: z.string().optional(),
       email: z.string().email().optional(),
       isActive: z.boolean().optional(),
@@ -1151,7 +1190,7 @@ export const appRouter = router({
     }),
     
     // Get reviewer progress dashboard data
-    progress: adminProcedure.query(async () => {
+    progress: staffReadProcedure.query(async () => {
       return db.getReviewerProgress();
     }),
     
@@ -1200,35 +1239,26 @@ export const appRouter = router({
     }),
     
     bulkAssign: adminProcedure.input(z.object({
-      programId: z.number(),
-      applicationIds: z.array(z.number()),
-      reviewerIds: z.array(z.number()),
+      programId: z.number().int().positive(),
+      applicationIds: z.array(z.number().int().positive()).min(1),
+      reviewerIds: z.array(z.number().int().positive()).min(1),
     })).mutation(async ({ input }) => {
-      const count = await db.bulkAssignReviewers(input.programId, input.applicationIds, input.reviewerIds);
-      
-      // Send notifications to each reviewer
-      const program = await db.getProgramById(input.programId);
-      if (program) {
-        for (const reviewerId of input.reviewerIds) {
-          const reviewer = await db.getReviewerById(reviewerId);
-          if (reviewer) {
-            const assignmentCount = input.applicationIds.length;
-            notifyReviewerAssigned({
-              reviewerName: reviewer.name,
-              reviewerEmail: reviewer.email,
-              reviewerAccessToken: reviewer.accessToken,
-              programName: program.name,
-              applicationCount: assignmentCount,
-              baseUrl: publicBaseUrl(),
-            }).catch(err => console.warn('Failed to send reviewer notification:', err));
-          }
-        }
+      const { count, program, recipients } = await db.bulkAssignReviewers(input.programId, input.applicationIds, input.reviewerIds);
+      for (const reviewer of recipients) {
+        notifyReviewerAssigned({
+          reviewerName: reviewer.name,
+          reviewerEmail: reviewer.email,
+          reviewerAccessToken: reviewer.accessToken,
+          programName: program.name,
+          applicationCount: reviewer.applicationCount,
+          emailConfig: program.emailConfig,
+          baseUrl: publicBaseUrl(),
+        }).catch(err => console.warn('Failed to send reviewer notification:', err));
       }
-      
       return { count };
     }),
-    
-    getByApplication: adminProcedure.input(z.object({ applicationId: z.number() })).query(async ({ input }) => {
+
+    getByApplication: staffReadProcedure.input(z.object({ applicationId: z.number() })).query(async ({ input }) => {
       return db.getAssignmentsByApplication(input.applicationId);
     }),
     
@@ -1600,7 +1630,7 @@ export const appRouter = router({
 
   // Scores (admin view)
   scores: router({
-    getByApplication: adminProcedure.input(z.object({ applicationId: z.number() })).query(async ({ input }) => {
+    getByApplication: staffReadProcedure.input(z.object({ applicationId: z.number() })).query(async ({ input }) => {
       return db.getScoresByApplication(input.applicationId);
     }),
   }),
@@ -1955,12 +1985,14 @@ export const appRouter = router({
 
   // ============ PHASE 2: Archive Router ============
   archives: router({
-    list: adminProcedure.input(z.object({ programId: z.number().optional() }).optional()).query(async ({ input }) => {
-      return db.getArchives(input?.programId);
+    list: staffReadProcedure.input(z.object({ programId: z.number().optional() }).optional()).query(async ({ input, ctx }) => {
+      const archives = await db.getArchives(input?.programId);
+      return isViewOnlyStaff(ctx.user) ? archives.map(viewArchive) : archives;
     }),
     
-    getById: adminProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
-      return db.getArchiveById(input.id);
+    getById: staffReadProcedure.input(z.object({ id: z.number() })).query(async ({ input, ctx }) => {
+      const archive = await db.getArchiveById(input.id);
+      return archive && isViewOnlyStaff(ctx.user) ? viewArchive(archive) : archive;
     }),
     
     create: adminProcedure.input(z.object({ programId: z.number() })).mutation(async ({ input, ctx }) => {
@@ -1971,7 +2003,7 @@ export const appRouter = router({
 
   // ============ PHASE 2: Check-in Router ============
   checkins: router({
-    getByProgram: adminProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
+    getByProgram: staffReadProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
       return db.getCheckinsByProgram(input.programId);
     }),
     
@@ -1988,7 +2020,7 @@ export const appRouter = router({
 
   // ============ PHASE 2: Applicant Flags Router ============
   flags: router({
-    list: adminProcedure.input(z.object({ email: z.string().optional(), programId: z.number().optional() }).optional()).query(async ({ input }) => {
+    list: staffReadProcedure.input(z.object({ email: z.string().optional(), programId: z.number().optional() }).optional()).query(async ({ input }) => {
       return db.getApplicantFlags(input?.email, input?.programId);
     }),
     
@@ -2016,7 +2048,7 @@ export const appRouter = router({
 
   // ============ PHASE 2: Waitlist Router ============
   waitlist: router({
-    getByProgram: adminProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
+    getByProgram: staffReadProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
       return db.getWaitlistByProgram(input.programId);
     }),
     
@@ -2129,7 +2161,7 @@ export const appRouter = router({
       return { id };
     }),
     
-    getByApplication: adminProcedure.input(z.object({ applicationId: z.number() })).query(async ({ input }) => {
+    getByApplication: staffReadProcedure.input(z.object({ applicationId: z.number() })).query(async ({ input }) => {
       return db.getParticipantFormsByApplication(input.applicationId);
     }),
     
@@ -2158,7 +2190,7 @@ export const appRouter = router({
       return { success: true };
     }),
     
-    tshirtInventory: adminProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
+    tshirtInventory: staffReadProcedure.input(z.object({ programId: z.number() })).query(async ({ input }) => {
       return db.getTshirtInventory(input.programId);
     }),
   }),
@@ -2229,9 +2261,9 @@ export const appRouter = router({
   // PDF export
   export: router({
     // Generate application PDF data
-    applicationPdf: adminProcedure.input(z.object({
+    applicationPdf: staffReadProcedure.input(z.object({
       applicationId: z.number(),
-    })).query(async ({ input }) => {
+    })).query(async ({ input, ctx }) => {
       const app = await db.getApplicationById(input.applicationId);
       if (!app) throw new TRPCError({ code: 'NOT_FOUND' });
       
@@ -2250,7 +2282,7 @@ export const appRouter = router({
       }
       
       return {
-        application: app,
+        application: isViewOnlyStaff(ctx.user) ? viewApplication(app) : app,
         program: program ? { name: program.name, formConfig: program.formConfig, scoringConfig: program.scoringConfig } : null,
         scores: scoresWithReviewers,
         documents,

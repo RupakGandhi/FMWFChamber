@@ -69,7 +69,8 @@ const tourSteps: TourStep[] = [
     title: "Reviewer Portal & Assignment",
     description: "Assign external reviewers and track their scoring progress.",
     details: [
-      "Add reviewers by email — they receive a unique access link (no login required).",
+      "Add or edit reviewers and organize them into one or more teams.",
+      "Select applications, choose a team, and check for conflicts before confirming assignments. Reviewers use their own secure links.",
       "Reviewers score applications using each program's configurable criteria and score ranges.",
       "Track reviewer progress from the Reviewer Progress dashboard.",
       "Send reminder emails to reviewers who haven't completed their reviews.",

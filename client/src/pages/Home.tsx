@@ -98,7 +98,7 @@ export default function Home() {
               <div className="h-9 w-20 bg-muted animate-pulse rounded-md" />
             ) : isAuthenticated ? (
               <>
-                {user?.role === 'admin' && (
+                {(user?.role === 'admin' || user?.viewOnly) && (
                   <Link href="/admin">
                     <Button size="sm" className="bg-[#1e3a5f] hover:bg-[#2a4a73]">
                       <Settings className="h-4 w-4 mr-2" />
@@ -139,7 +139,7 @@ export default function Home() {
                 Check Status
               </Button>
             </Link>
-            {isAuthenticated && user?.role === 'admin' && (
+            {isAuthenticated && (user?.role === 'admin' || user?.viewOnly) && (
               <Link href="/admin" onClick={() => setMobileMenuOpen(false)}>
                 <Button className="w-full bg-[#1e3a5f] hover:bg-[#2a4a73]">
                   <Settings className="h-4 w-4 mr-2" />

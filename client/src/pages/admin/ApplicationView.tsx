@@ -8,6 +8,8 @@ import { useParams, Link } from "wouter";
 import { ArrowLeft, User, Mail, Phone, Building, Calendar, Star, UserPlus, Check, Users, FileText, Download, FileUp, Trash2, RefreshCw, BarChart3, Copy, Link2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { ReviewerPicker, SingleReviewerPicker } from "@/components/ReviewerTeams";
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import AdminLayout from "./AdminLayout";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Award } from "lucide-react";
@@ -16,12 +18,15 @@ import { answerEntries } from "@shared/formLogic";
 
 export default function AdminApplicationView() {
   const { programId, id } = useParams<{ programId: string; id: string }>();
-  const pid = parseInt(programId || '0');
-  const appId = parseInt(id || '0');
+  return <ApplicationDetail key={`${programId}/${id}`} pid={Number(programId)} appId={Number(id)} />;
+}
+
+function ApplicationDetail({ pid, appId }: { pid: number; appId: number }) {
+  const viewOnly = useStaffViewOnly();
   const [selectedReviewerIds, setSelectedReviewerIds] = useState<number[]>([]);
   const [reassignDialogOpen, setReassignDialogOpen] = useState(false);
   const [reassignFromReviewerId, setReassignFromReviewerId] = useState<number | null>(null);
-  const [reassignToReviewerId, setReassignToReviewerId] = useState<string>("");
+  const [reassignToReviewerId, setReassignToReviewerId] = useState<number | null>(null);
 
   const { data: application, isLoading, refetch } = trpc.applications.getById.useQuery({ id: appId });
   const { data: program } = trpc.programs.getById.useQuery({ id: pid });
@@ -42,17 +47,14 @@ export default function AdminApplicationView() {
     }
   });
 
-  const assignMutation = trpc.assignments.assign.useMutation({
-    onSuccess: () => {
-      toast.success('Reviewer assigned successfully!');
-      refetchAssignments();
-      refetch();
+  const assignMutation = trpc.assignments.bulkAssign.useMutation({
+    onSuccess: async ({ count }) => {
+      toast.success(count ? `Assigned ${count} reviewer${count === 1 ? "" : "s"}.` : "Those reviewers are already assigned.");
+      setSelectedReviewerIds([]);
+      await Promise.all([refetchAssignments(), refetch()]);
     },
-    onError: (error) => {
-      toast.error(error.message || 'Failed to assign reviewer');
-    }
+    onError: error => toast.error(error.message || "Could not assign reviewers."),
   });
-
   const unassignMutation = trpc.assignments.unassign.useMutation({
     onSuccess: () => {
       toast.success('Reviewer removed successfully!');
@@ -69,7 +71,7 @@ export default function AdminApplicationView() {
       toast.success('Reviewer reassigned successfully!');
       setReassignDialogOpen(false);
       setReassignFromReviewerId(null);
-      setReassignToReviewerId("");
+      setReassignToReviewerId(null);
       refetchAssignments();
       refetch();
     },
@@ -79,14 +81,14 @@ export default function AdminApplicationView() {
   });
 
   const handleUnassignReviewer = (reviewerId: number) => {
-    if (confirm('Are you sure you want to remove this reviewer from this application?')) {
+    if (confirm('Remove this reviewer from the application and send the removal notification?')) {
       unassignMutation.mutate({ reviewerId, applicationId: appId });
     }
   };
 
   const handleOpenReassignDialog = (fromReviewerId: number) => {
     setReassignFromReviewerId(fromReviewerId);
-    setReassignToReviewerId("");
+    setReassignToReviewerId(null);
     setReassignDialogOpen(true);
   };
 
@@ -98,38 +100,25 @@ export default function AdminApplicationView() {
     reassignMutation.mutate({
       applicationId: appId,
       fromReviewerId: reassignFromReviewerId,
-      toReviewerId: parseInt(reassignToReviewerId),
+      toReviewerId: reassignToReviewerId,
       programId: pid,
     });
   };
 
   const handleAssignReviewers = () => {
-    if (selectedReviewerIds.length === 0) {
-      toast.error('Please select at least one reviewer');
-      return;
-    }
-    // Assign all selected reviewers
-    selectedReviewerIds.forEach(reviewerId => {
-      assignMutation.mutate({
-        reviewerId,
-        applicationId: appId,
-        programId: pid,
-      });
+    if (assignMutation.isPending || !pendingReviewers.length) return;
+    assignMutation.mutate({
+      applicationIds: [appId],
+      programId: pid,
+      reviewerIds: pendingReviewers.map(reviewer => reviewer.id),
     });
-    setSelectedReviewerIds([]);
-  };
-
-  const toggleReviewerSelection = (reviewerId: number) => {
-    setSelectedReviewerIds(prev => 
-      prev.includes(reviewerId) 
-        ? prev.filter(id => id !== reviewerId)
-        : [...prev, reviewerId]
-    );
   };
 
   // Get already assigned reviewer IDs
   const assignedReviewerIds = new Set(assignments?.map(a => a.reviewerId) || []);
   const availableReviewers = reviewers?.filter(r => !assignedReviewerIds.has(r.id) && r.isActive) || [];
+
+  const pendingReviewers = availableReviewers.filter(reviewer => selectedReviewerIds.includes(reviewer.id));
 
   if (isLoading) {
     return (
@@ -186,7 +175,7 @@ export default function AdminApplicationView() {
                 <span className="hidden sm:inline">PDF</span>
               </Button>
             </Link>
-            <Select
+            {viewOnly ? <Badge variant="outline" className="capitalize">{application.status.replaceAll("_", " ")}</Badge> : <Select
               value={application.status}
               onValueChange={(value) => updateStatusMutation.mutate({ id: appId, status: value as "submitted" | "under_review" | "accepted" | "rejected" | "waitlist" })}
             >
@@ -200,12 +189,12 @@ export default function AdminApplicationView() {
                 <SelectItem value="rejected">Rejected</SelectItem>
                 <SelectItem value="waitlist">Waitlist</SelectItem>
               </SelectContent>
-            </Select>
+            </Select>}
           </div>
         </div>
 
         {/* Participant Form Link - shows for registration programs when accepted */}
-        {program?.programType === 'registration' && application.status === 'accepted' && (
+        {!viewOnly && program?.programType === 'registration' && application.status === 'accepted' && (
           <Card className="border-green-200 bg-green-50">
             <CardContent className="py-3 flex items-center justify-between gap-4">
               <div className="flex items-center gap-2 min-w-0">
@@ -333,11 +322,11 @@ export default function AdminApplicationView() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Users className="h-5 w-5 text-primary" />
-              Assign Reviewers
+              {viewOnly ? "Assigned Reviewers" : "Assign Reviewers"}
             </CardTitle>
-            <CardDescription>
+            {!viewOnly && <CardDescription>
               Select reviewers to evaluate this application. Assigned reviewers will see it in their portal.
-            </CardDescription>
+            </CardDescription>}
           </CardHeader>
           <CardContent>
             <div className="space-y-4">
@@ -355,6 +344,7 @@ export default function AdminApplicationView() {
                           <span className="text-xs text-muted-foreground ml-1">
                             ({assignment.status})
                           </span>
+                          {!viewOnly && <>
                           <button
                             onClick={() => handleOpenReassignDialog(assignment.reviewerId)}
                             className="ml-1 text-blue-500 hover:text-blue-700 hover:bg-blue-100 rounded p-0.5"
@@ -369,6 +359,7 @@ export default function AdminApplicationView() {
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
+                          </>}
                         </Badge>
                       );
                     })}
@@ -376,49 +367,23 @@ export default function AdminApplicationView() {
                 </div>
               )}
 
-              {/* Assign New Reviewers - Multi-select */}
-              <div className="space-y-3">
-                <label className="text-sm font-medium block">Add Reviewers:</label>
-                {availableReviewers.length > 0 ? (
-                  <div className="border rounded-lg p-3 max-h-48 overflow-y-auto space-y-2">
-                    {availableReviewers.map((reviewer) => (
-                      <label 
-                        key={reviewer.id} 
-                        className="flex items-center gap-3 p-2 rounded hover:bg-muted cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedReviewerIds.includes(reviewer.id)}
-                          onChange={() => toggleReviewerSelection(reviewer.id)}
-                          className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <div className="font-medium truncate">{reviewer.name}</div>
-                          <div className="text-xs text-muted-foreground truncate">{reviewer.email}</div>
-                        </div>
-                      </label>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground p-3 border rounded-lg bg-muted/50">
-                    {reviewers?.length === 0 ? "No reviewers created yet" : "All reviewers already assigned"}
+              {viewOnly && !assignments?.length && <p className="text-sm text-muted-foreground">No reviewers assigned.</p>}
+              {!viewOnly && (
+                <fieldset className="space-y-3" disabled={assignMutation.isPending}>
+                  <legend className="text-sm font-medium">Add reviewers</legend>
+                  <ReviewerPicker reviewers={availableReviewers} selected={pendingReviewers.map(reviewer => reviewer.id)} onChange={setSelectedReviewerIds} />
+                  <p className="text-sm text-muted-foreground">
+                    If assignment emails are enabled, only reviewers receiving new assignments will be notified.
                   </p>
-                )}
-                <Button 
-                  onClick={handleAssignReviewers} 
-                  disabled={selectedReviewerIds.length === 0 || assignMutation.isPending}
-                  className="gap-2"
-                >
-                  <UserPlus className="h-4 w-4" />
-                  {assignMutation.isPending 
-                    ? "Assigning..." 
-                    : `Assign ${selectedReviewerIds.length > 0 ? selectedReviewerIds.length : ''} Reviewer${selectedReviewerIds.length !== 1 ? 's' : ''}`
-                  }
-                </Button>
-              </div>
+                  <Button onClick={handleAssignReviewers} disabled={!pendingReviewers.length || assignMutation.isPending} className="gap-2">
+                    <UserPlus className="h-4 w-4" />
+                    {assignMutation.isPending ? "Assigning..." : `Assign ${pendingReviewers.length} reviewer${pendingReviewers.length === 1 ? "" : "s"}`}
+                  </Button>
+                </fieldset>
+              )}
 
               {/* Help text */}
-              {reviewers?.length === 0 && (
+              {!viewOnly && reviewers?.length === 0 && (
                 <p className="text-sm text-muted-foreground">
                   No reviewers have been created yet.{" "}
                   <Link href="/admin/reviewers" className="text-primary hover:underline">
@@ -546,7 +511,7 @@ export default function AdminApplicationView() {
                   <Star className="h-8 w-8 text-muted-foreground/50 mx-auto mb-2" />
                   <p className="text-muted-foreground">No reviews submitted yet</p>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Assign reviewers above to start collecting scores
+                    {viewOnly ? "Scores appear here after a review is submitted." : "Assign reviewers above to start collecting scores"}
                   </p>
                 </div>
               )}
@@ -569,7 +534,7 @@ export default function AdminApplicationView() {
                   {win.recipientName} won {win.category} in {win.awardYear}; eligible again in {win.eligibleAgainYear}.
                 </p>
               ))}
-              <Link href={`/admin/award-restrictions?program=${pid}`} className="underline">Review in Award Restrictions</Link>
+              {!viewOnly && <Link href={`/admin/award-restrictions?program=${pid}`} className="underline">Review in Award Restrictions</Link>}
             </AlertDescription>
           </Alert>
         )}
@@ -600,7 +565,7 @@ export default function AdminApplicationView() {
       </div>
 
       {/* Reassign Reviewer Dialog */}
-      <Dialog open={reassignDialogOpen} onOpenChange={setReassignDialogOpen}>
+      <Dialog open={!viewOnly && reassignDialogOpen} onOpenChange={setReassignDialogOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Reassign Reviewer</DialogTitle>
@@ -609,27 +574,9 @@ export default function AdminApplicationView() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
-            <div>
-              <label className="text-sm font-medium mb-2 block">Select New Reviewer:</label>
-              <Select value={reassignToReviewerId} onValueChange={setReassignToReviewerId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select a reviewer..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableReviewers.length > 0 ? (
-                    availableReviewers.map((reviewer) => (
-                      <SelectItem key={reviewer.id} value={reviewer.id.toString()}>
-                        {reviewer.name} ({reviewer.email})
-                      </SelectItem>
-                    ))
-                  ) : (
-                    <SelectItem value="none" disabled>
-                      No available reviewers
-                    </SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
+            <SingleReviewerPicker label="New reviewer" reviewers={availableReviewers}
+              selected={reassignToReviewerId} onChange={setReassignToReviewerId} />
+            <p className="text-sm text-muted-foreground">Confirming reassignment may notify both reviewers.</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setReassignDialogOpen(false)}>

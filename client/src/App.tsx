@@ -1,7 +1,8 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch, Redirect } from "wouter";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { Route, Switch, Redirect, useLocation } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
@@ -100,13 +101,33 @@ function Router() {
   );
 }
 
+// Resolve access before mounting any editor, including its autosave hooks.
+function StaffGate({ path }: { path: string }) {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="p-6">Loading staff dashboard…</div>;
+  if (!user) return <Redirect to="/staff-login" />;
+  if (user.mustChangePassword) return <Redirect to="/change-password" />;
+  if (user.viewOnly) {
+    const mayView = [
+      /^\/admin(?:\/(?:programs|archives|reviewers|reviewer-progress|flags|award-restrictions|help|guided-tour|feature-testing-guide))?$/,
+      /^\/admin\/programs\/\d+(?:\/(?:edit|applications(?:\/\d+(?:\/compare)?)?|top-nominees|unfinished|checkins|waitlist))?$/,
+      /^\/admin\/applications\/\d+\/pdf$/,
+    ].some(pattern => pattern.test(path.replace(/\/$/, "")));
+    if (!mayView) return <Redirect to="/admin" />;
+  } else if (user.role !== "admin") {
+    return <Redirect to="/" />;
+  }
+  return <Router />;
+}
+
 function App() {
+  const [path] = useLocation();
   return (
     <ErrorBoundary>
       <ThemeProvider defaultTheme="light">
         <TooltipProvider>
           <Toaster />
-          <Router />
+          {path === "/admin" || path.startsWith("/admin/") ? <StaffGate path={path} /> : <Router />}
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>

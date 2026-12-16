@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { Save, Bell, Mail, Clock, ExternalLink, Users, UserPlus, Trash2, Edit2, X, Check, Send } from "lucide-react";
 import { Link } from "wouter";
+import { ReviewerTeamsInput, reviewerTeamNames } from "@/components/ReviewerTeams";
 import AdminLayout from "./AdminLayout";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
@@ -30,11 +31,12 @@ export default function ProgramSettings() {
   // Reviewer management mutations
   const createReviewer = trpc.reviewers.create.useMutation({
     onSuccess: () => {
-      toast.success("Reviewer added successfully! They will receive an email with their access link.");
+      toast.success("Reviewer added.");
       refetchReviewers();
       setAddReviewerDialogOpen(false);
       setNewReviewerName("");
       setNewReviewerEmail("");
+      setNewReviewerTeams([]);
     },
     onError: (error) => {
       toast.error(error.message || "Failed to add reviewer");
@@ -97,6 +99,9 @@ export default function ProgramSettings() {
   const [saveAndReturnEnabled, setSaveAndReturnEnabled] = useState(false);
   
   // Reviewer management state
+  const [newReviewerTeams, setNewReviewerTeams] = useState<string[]>([]);
+  const [editReviewerTeams, setEditReviewerTeams] = useState<string[]>([]);
+  const teamNames = reviewerTeamNames(reviewers);
   const [addReviewerDialogOpen, setAddReviewerDialogOpen] = useState(false);
   const [newReviewerName, setNewReviewerName] = useState("");
   const [newReviewerEmail, setNewReviewerEmail] = useState("");
@@ -296,13 +301,15 @@ export default function ProgramSettings() {
     createReviewer.mutate({
       name: newReviewerName.trim(),
       email: newReviewerEmail.trim(),
+      teams: reviewerTeamNames([{ teams: newReviewerTeams }]),
     });
   };
   
-  const handleStartEdit = (reviewer: { id: number; name: string; email: string }) => {
+  const handleStartEdit = (reviewer: { id: number; name: string; email: string; teams?: string[] | null }) => {
     setEditReviewerId(reviewer.id);
     setEditReviewerName(reviewer.name);
     setEditReviewerEmail(reviewer.email);
+    setEditReviewerTeams(reviewer.teams ?? []);
   };
   
   const handleSaveEdit = () => {
@@ -314,6 +321,7 @@ export default function ProgramSettings() {
       id: editReviewerId,
       name: editReviewerName.trim(),
       email: editReviewerEmail.trim(),
+      teams: reviewerTeamNames([{ teams: editReviewerTeams }]),
     });
   };
   
@@ -391,10 +399,10 @@ export default function ProgramSettings() {
               <div>
                 <CardTitle className="flex items-center gap-2">
                   <Users className="h-5 w-5 text-primary" />
-                  Program Reviewers
+                  Reviewer Directory
                 </CardTitle>
                 <CardDescription>
-                  Add and manage reviewers for this program. Reviewers will receive an email with their access link.
+                  Manage reviewer profiles and teams across programs. Choose who reviews each application when assigning it.
                 </CardDescription>
               </div>
               <Button onClick={() => setAddReviewerDialogOpen(true)}>
@@ -409,25 +417,26 @@ export default function ProgramSettings() {
                 {reviewers.map((reviewer) => (
                   <div 
                     key={reviewer.id} 
-                    className="flex items-center justify-between p-3 border rounded-lg hover:bg-muted/50 transition-colors"
+                    className="flex flex-wrap items-center justify-between gap-2 p-3 border rounded-lg hover:bg-muted/50 transition-colors"
                   >
                     {editReviewerId === reviewer.id ? (
                       // Edit mode
-                      <div className="flex-1 flex items-center gap-3">
+                      <div className="flex-1 flex flex-wrap items-center gap-3">
                         <Input
                           value={editReviewerName}
                           onChange={(e) => setEditReviewerName(e.target.value)}
-                          placeholder="Name"
+                          aria-label="Reviewer name" placeholder="Name"
                           className="max-w-[200px]"
                         />
                         <Input
                           value={editReviewerEmail}
                           onChange={(e) => setEditReviewerEmail(e.target.value)}
-                          placeholder="Email"
+                          aria-label="Reviewer email" placeholder="Email"
                           type="email"
                           className="max-w-[250px]"
                         />
-                        <Button size="sm" onClick={handleSaveEdit} disabled={updateReviewer.isPending}>
+                        <ReviewerTeamsInput teams={editReviewerTeams} onChange={setEditReviewerTeams} options={teamNames} />
+                        <Button aria-label="Save reviewer" size="sm" onClick={handleSaveEdit} disabled={updateReviewer.isPending}>
                           <Check className="h-4 w-4" />
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => setEditReviewerId(null)}>
@@ -441,6 +450,7 @@ export default function ProgramSettings() {
                           <div>
                             <div className="font-medium">{reviewer.name}</div>
                             <div className="text-sm text-muted-foreground">{reviewer.email}</div>
+                            {!!reviewer.teams?.length && <div className="text-sm">{reviewer.teams.join(" · ")}</div>}
                           </div>
                           <Badge variant={reviewer.isActive ? "default" : "secondary"}>
                             {reviewer.isActive ? "Active" : "Inactive"}
@@ -483,7 +493,7 @@ export default function ProgramSettings() {
               <div className="text-center py-8 text-muted-foreground">
                 <Users className="h-12 w-12 mx-auto mb-4 opacity-50" />
                 <p>No reviewers added yet.</p>
-                <p className="text-sm mt-1">Click "Add Reviewer" to invite reviewers to evaluate applications.</p>
+                <p className="text-sm mt-1">Add a reviewer to make them available for assignments.</p>
               </div>
             )}
           </CardContent>
@@ -892,7 +902,7 @@ export default function ProgramSettings() {
           <DialogHeader>
             <DialogTitle>Add New Reviewer</DialogTitle>
             <DialogDescription>
-              Enter the reviewer's name and email. They will receive an email with a secure link to access their review portal. No account creation is required.
+              Enter the reviewer’s name, email, and any teams they serve on.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -915,6 +925,7 @@ export default function ProgramSettings() {
                 onChange={(e) => setNewReviewerEmail(e.target.value)}
               />
             </div>
+            <ReviewerTeamsInput teams={newReviewerTeams} options={teamNames} onChange={setNewReviewerTeams} />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setAddReviewerDialogOpen(false)}>

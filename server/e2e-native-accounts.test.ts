@@ -71,6 +71,14 @@ describe.skipIf(!runDatabaseAcceptance)("database-backed native Chamber staff ac
       const listed = await admin.staffAccounts.list();
       expect(listed.some(account => account.username === staffUsername)).toBe(true);
       expect(JSON.stringify(listed)).not.toContain("passwordHash");
+      expect(listed.find(account => account.id === created.id)?.viewOnly).toBe(false);
+      await expect(admin.staffAccounts.delete({ id: adminId })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      const profile = { id: created.id, name: "E2E Staff Member", email: staffUser!.email!, isActive: true };
+      await admin.staffAccounts.update({ ...profile, viewOnly: true });
+      await admin.staffAccounts.update(profile);
+      expect((await admin.staffAccounts.list()).find(a => a.id === created.id)?.viewOnly).toBe(true);
+      const pendingViewer = appRouter.createCaller({ ...publicContext(), user: (await db.getUserById(created.id))! });
+      await expect(pendingViewer.programs.list()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
       const wrongCaller = appRouter.createCaller(publicContext());
       for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -85,14 +93,30 @@ describe.skipIf(!runDatabaseAcceptance)("database-backed native Chamber staff ac
       await expect(wrongCaller.auth.nativeLogin({ username: staffUsername, password: created.temporaryPassword })).rejects.toThrow("Invalid username or password");
       await expect(wrongCaller.auth.nativeLogin({ username: staffUsername, password: reset.temporaryPassword })).resolves.toMatchObject({ success: true, mustChangePassword: true });
 
+      const pending = appRouter.createCaller({ ...publicContext(), user: (await db.getUserById(created.id))! });
+      await pending.auth.changePassword({ currentPassword: reset.temporaryPassword, newPassword: replacementPassword });
+      const viewerUser = (await db.getUserById(created.id))!;
+      const viewer = appRouter.createCaller({ ...publicContext(), user: viewerUser });
+      expect((await viewer.auth.me())?.viewOnly).toBe(true);
+      expect(await viewer.programs.list()).toBeInstanceOf(Array);
+      await expect(viewer.staffAccounts.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(viewer.staffAccounts.update({ ...profile, viewOnly: false })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(viewer.reviewers.create({ name: "Denied", email: "denied@example.com" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      const unassigned = appRouter.createCaller({ ...publicContext(), user: { ...viewerUser, viewOnly: false } });
+      await expect(unassigned.programs.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+
       await admin.staffAccounts.update({
         id: created.id,
         name: "E2E Staff Updated",
         email: `e2e-staff-updated-${suffix}@example.com`,
         isActive: false,
       });
-      await expect(wrongCaller.auth.nativeLogin({ username: staffUsername, password: reset.temporaryPassword })).rejects.toThrow("inactive");
+      await expect(wrongCaller.auth.nativeLogin({ username: staffUsername, password: replacementPassword })).rejects.toThrow("inactive");
+      await admin.staffAccounts.delete({ id: created.id });
+      expect(await db.getUserByOpenId(viewerUser.openId)).toBeUndefined();
+      expect(await db.getUserByUsername(staffUsername)).toBeUndefined();
     } finally {
+      await connection.execute("DELETE FROM system_settings WHERE `key` IN (SELECT CONCAT('staff.viewOnly:', openId) FROM users WHERE username = ?)", [staffUsername]);
       await connection.execute("DELETE FROM users WHERE username IN (?, ?)", [adminUsername, staffUsername]);
       await connection.end();
     }

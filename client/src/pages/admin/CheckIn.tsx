@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { useState } from "react";
 import { useRoute } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -21,6 +22,7 @@ const statusConfig: Record<string, { label: string; color: string; icon: any }> 
 };
 
 export default function AdminCheckIn() {
+  const viewOnly = useStaffViewOnly();
   const [, params] = useRoute("/admin/programs/:programId/checkins");
   const programId = parseInt(params?.programId || "0");
   
@@ -231,7 +233,7 @@ export default function AdminCheckIn() {
                       <span className={`px-2 py-1 rounded-full text-xs font-medium ${config.color}`}>
                         {config.label}
                       </span>
-                      {status === 'approved' && (
+                      {!viewOnly && status === 'approved' && (
                         <>
                           <Button size="sm" onClick={() => handleMarkPickedUp(app.id)} disabled={updateStatusMutation.isPending}>
                             <UserCheck className="h-4 w-4 mr-1" />
@@ -262,7 +264,7 @@ export default function AdminCheckIn() {
                           </Button>}
                         </>
                       )}
-                      {(status === 'picked_up' || status === 'no_show' || status === 'no_show_communicated') && (
+                      {!viewOnly && (status === 'picked_up' || status === 'no_show' || status === 'no_show_communicated') && (
                         <Button 
                           size="sm" 
                           variant="outline"
@@ -282,7 +284,7 @@ export default function AdminCheckIn() {
         </div>
 
         {/* No-Show Confirmation Dialog */}
-        {noShowTrackingEnabled && <Dialog open={!!noShowDialog} onOpenChange={() => setNoShowDialog(null)}>
+        {!viewOnly && noShowTrackingEnabled && <Dialog open={!!noShowDialog} onOpenChange={() => setNoShowDialog(null)}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Mark as No-Show</DialogTitle>

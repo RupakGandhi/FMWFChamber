@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ function TieNote() {
 }
 
 export default function AdminTopNominees() {
+  const viewOnly = useStaffViewOnly();
   const { programId } = useParams<{ programId: string }>();
   const pid = parseInt(programId || '0');
   const [category, setCategory] = useState('');
@@ -79,10 +81,10 @@ export default function AdminTopNominees() {
             </h1>
             <p className="text-muted-foreground">{program?.name}</p>
           </div>
-          <Button variant="outline" onClick={downloadCsv} disabled={!data}>
+          {!viewOnly && (<Button variant="outline" onClick={downloadCsv} disabled={!data}>
             <Download className="h-4 w-4 mr-2" />
             Download CSV
-          </Button>
+          </Button>)}
         </div>
 
         <ProgramSubNav programId={pid} programType={program?.programType} activeTab="top-nominees" />

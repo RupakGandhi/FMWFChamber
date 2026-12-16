@@ -62,6 +62,8 @@ const menuSections: MenuSection[] = [
   },
 ];
 
+const viewerMenu = menuSections.filter(section => section.title !== "System");
+
 interface AdminLayoutProps {
   children: React.ReactNode;
   currentPath?: string;
@@ -72,6 +74,7 @@ export default function AdminLayout({ children, currentPath }: AdminLayoutProps)
   const [location] = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const activePath = currentPath || location;
+  const sections = user?.viewOnly ? viewerMenu : menuSections;
 
   useEffect(() => {
     if (!loading && user?.mustChangePassword) window.location.href = "/change-password";
@@ -109,7 +112,7 @@ export default function AdminLayout({ children, currentPath }: AdminLayoutProps)
     return <div className="min-h-screen flex items-center justify-center"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" /></div>;
   }
 
-  if (user.role !== 'admin') {
+  if (user.role !== 'admin' && !user.viewOnly) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="flex flex-col items-center gap-8 p-8 max-w-md w-full">
@@ -140,7 +143,7 @@ export default function AdminLayout({ children, currentPath }: AdminLayoutProps)
           <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(!sidebarOpen)}>
             {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </Button>
-          <span className="font-semibold">FMWF Chamber Admin</span>
+          <span className="font-semibold">{user.viewOnly ? "Chamber Staff · View only" : "FMWF Chamber Admin"}</span>
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -172,13 +175,13 @@ export default function AdminLayout({ children, currentPath }: AdminLayoutProps)
               <ClipboardList className="h-8 w-8 text-primary" />
               <div>
                 <h1 className="font-bold">FMWF Chamber</h1>
-                <p className="text-xs text-muted-foreground">Admin Dashboard</p>
+                <p className="text-xs text-muted-foreground">{user.viewOnly ? "Chamber Staff · View only" : "Admin Dashboard"}</p>
               </div>
             </div>
 
             {/* Navigation with Sections */}
             <nav className="flex-1 p-4 space-y-5 mt-14 lg:mt-0 overflow-y-auto">
-              {menuSections.map((section, sectionIdx) => (
+              {sections.map((section, sectionIdx) => (
                 <div key={section.title}>
                   {/* Section Header */}
                   <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
@@ -208,7 +211,7 @@ export default function AdminLayout({ children, currentPath }: AdminLayoutProps)
                     })}
                   </div>
                   {/* Divider between sections */}
-                  {sectionIdx < menuSections.length - 1 && (
+                  {sectionIdx < sections.length - 1 && (
                     <div className="mt-4 border-b border-border/50" />
                   )}
                 </div>
@@ -217,7 +220,9 @@ export default function AdminLayout({ children, currentPath }: AdminLayoutProps)
               {/* Help text at bottom of nav */}
               <div className="px-3 pt-2">
                 <p className="text-[10px] text-muted-foreground/60 leading-relaxed">
-                  Program-specific settings (capacity, deadlines, templates) are inside each program.
+                  {user.viewOnly
+                    ? "Contact a Chamber administrator to make changes."
+                    : "Program-specific settings (capacity, deadlines, templates) are inside each program."}
                 </p>
               </div>
             </nav>

@@ -5,44 +5,48 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
 import { trpc } from "@/lib/trpc";
 import { useParams, Link } from "wouter";
-import { ArrowLeft, Search, Download, Users, Eye, RefreshCw, UserPlus, CheckCircle2, ArrowRightLeft } from "lucide-react";
+import { Search, Download, Users, Eye, RefreshCw, UserPlus, CheckCircle2, ArrowRightLeft } from "lucide-react";
 import ProgramSubNav from "@/components/ProgramSubNav";
 import { toast } from "sonner";
+import { ReviewerPicker, SingleReviewerPicker } from "@/components/ReviewerTeams";
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import AdminLayout from "./AdminLayout";
 
 export default function AdminApplications() {
   const { programId } = useParams<{ programId: string }>();
-  const pid = parseInt(programId || '0');
+  return <ProgramApplications key={programId} pid={Number(programId)} />;
+}
+
+function ProgramApplications({ pid }: { pid: number }) {
+  const viewOnly = useStaffViewOnly();
   
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [pickedApplications, setSelectedIds] = useState<number[]>([]);
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
   const [bulkUnassignOpen, setBulkUnassignOpen] = useState(false);
   const [bulkReassignOpen, setBulkReassignOpen] = useState(false);
-  const [selectedReviewerIds, setSelectedReviewerIds] = useState<number[]>([]);
-  const [selectedUnassignReviewerIds, setSelectedUnassignReviewerIds] = useState<number[]>([]);
-  const [fromReviewerId, setFromReviewerId] = useState<number | null>(null);
-  const [toReviewerId, setToReviewerId] = useState<number | null>(null);
+  const [pickedReviewers, setSelectedReviewerIds] = useState<number[]>([]);
+  const [pickedForRemoval, setSelectedUnassignReviewerIds] = useState<number[]>([]);
+  const [pickedSource, setFromReviewerId] = useState<number | null>(null);
+  const [pickedTarget, setToReviewerId] = useState<number | null>(null);
 
   const { data: program } = trpc.programs.getById.useQuery({ id: pid });
-  const { data: applications, isLoading, refetch } = trpc.applications.list.useQuery({ 
-    programId: pid,
-    status: statusFilter !== 'all' ? statusFilter : undefined 
-  });
+  const { data: applications, isLoading, refetch } = trpc.applications.list.useQuery({ programId: pid });
   const { data: stats } = trpc.programs.getStats.useQuery({ id: pid });
   const { data: ticketStats } = trpc.programs.getTicketStats.useQuery({ id: pid });
-  const { data: reviewers } = trpc.reviewers.list.useQuery();
+  const { data: reviewers } = trpc.reviewers.list.useQuery(undefined, { enabled: !viewOnly });
 
-  const updateStatusMutation = trpc.applications.updateStatus.useMutation({
-    onSuccess: () => {
-      toast.success('Status updated');
-      refetch();
-    }
-  });
+  const activeReviewers = reviewers?.filter(reviewer => reviewer.isActive) ?? [];
+  const availableIds = new Set(activeReviewers.map(reviewer => reviewer.id));
+  const selectedReviewerIds = pickedReviewers.filter(id => availableIds.has(id));
+  const selectedUnassignReviewerIds = pickedForRemoval.filter(id => availableIds.has(id));
+  const fromReviewerId = pickedSource && availableIds.has(pickedSource) ? pickedSource : null;
+  const toReviewerId = pickedTarget && availableIds.has(pickedTarget) ? pickedTarget : null;
+  const selectedApplications = applications?.filter(app => pickedApplications.includes(app.id)) ?? [];
+  const selectedIds = selectedApplications.map(app => app.id);
 
   const bulkAssignMutation = trpc.assignments.bulkAssign.useMutation({
     onSuccess: (data) => {
@@ -97,6 +101,7 @@ export default function AdminApplications() {
   });
 
   const filteredApplications = applications?.filter(app => {
+    if (statusFilter !== 'all' && app.status !== statusFilter) return false;
     if (!search) return true;
     const searchLower = search.toLowerCase();
     return (
@@ -114,26 +119,10 @@ export default function AdminApplications() {
   };
 
   const toggleSelectAll = () => {
-    if (selectedIds.length === filteredApplications.length) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(filteredApplications.map(a => a.id));
-    }
-  };
-
-  const toggleReviewerSelect = (id: number) => {
-    setSelectedReviewerIds(prev =>
-      prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
-    );
-  };
-
-  const toggleSelectAllReviewers = () => {
-    const activeReviewers = reviewers?.filter(r => r.isActive) || [];
-    if (selectedReviewerIds.length === activeReviewers.length) {
-      setSelectedReviewerIds([]);
-    } else {
-      setSelectedReviewerIds(activeReviewers.map(r => r.id));
-    }
+    const visible = filteredApplications.map(app => app.id);
+    setSelectedIds(prev => visible.every(id => prev.includes(id))
+      ? prev.filter(id => !visible.includes(id))
+      : Array.from(new Set([...prev, ...visible])));
   };
 
   const getStatusBadge = (status: string) => {
@@ -239,13 +228,14 @@ export default function AdminApplications() {
     });
   };
 
-  const toggleUnassignReviewerSelect = (id: number) => {
-    setSelectedUnassignReviewerIds(prev =>
-      prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
-    );
-  };
-
-  const activeReviewers = reviewers?.filter(r => r.isActive) || [];
+  const applicationSummary = (
+    <details className="text-sm">
+      <summary className="cursor-pointer font-medium">Selected applications ({selectedApplications.length})</summary>
+      <ul className="mt-1 max-h-32 overflow-auto pl-4">{selectedApplications.map(app =>
+        <li key={app.id}>{app.applicationNumber} · {app.applicantName || app.organizationName}</li>
+      )}</ul>
+    </details>
+  );
 
   return (
     <AdminLayout currentPath="/admin/programs">
@@ -258,7 +248,7 @@ export default function AdminApplications() {
               {stats?.totalApplications || 0} applications • {stats?.reviewed || 0} reviewed
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          {!viewOnly && <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => recalculateRankingsMutation.mutate({ programId: pid })}>
               <RefreshCw className="h-4 w-4 sm:mr-2" />
               <span className="hidden sm:inline">Recalculate</span>
@@ -269,7 +259,7 @@ export default function AdminApplications() {
                 <span className="hidden sm:inline">Export</span>
               </Button>
             </Link>
-          </div>
+          </div>}
         </div>
 
         {/* Program Sub-Navigation Tabs */}
@@ -327,7 +317,7 @@ export default function AdminApplications() {
         </div>
 
         {/* Bulk Actions Bar */}
-        {selectedIds.length > 0 && (
+        {!viewOnly && selectedIds.length > 0 && (
           <Card className="border-primary/30 bg-primary/5">
             <CardContent className="py-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -339,15 +329,15 @@ export default function AdminApplications() {
                   <Button variant="outline" size="sm" onClick={() => setSelectedIds([])}>
                     Clear
                   </Button>
-                  <Button size="sm" onClick={openBulkAssignDialog} className="gap-2">
+                  <Button size="sm" aria-label="Assign reviewers" onClick={openBulkAssignDialog} className="gap-2">
                     <UserPlus className="h-4 w-4" />
                     <span className="hidden sm:inline">Assign</span>
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={openBulkReassignDialog} className="gap-2">
+                  <Button size="sm" variant="secondary" aria-label="Reassign reviewers" onClick={openBulkReassignDialog} className="gap-2">
                     <ArrowRightLeft className="h-4 w-4" />
                     <span className="hidden sm:inline">Reassign</span>
                   </Button>
-                  <Button size="sm" variant="destructive" onClick={openBulkUnassignDialog} className="gap-2">
+                  <Button size="sm" variant="destructive" aria-label="Remove reviewers" onClick={openBulkUnassignDialog} className="gap-2">
                     <Users className="h-4 w-4" />
                     <span className="hidden sm:inline">Remove</span>
                   </Button>
@@ -399,12 +389,13 @@ export default function AdminApplications() {
                 <table className="w-full">
                   <thead className="border-b bg-muted/50">
                     <tr>
-                      <th className="p-3 text-left">
+                      {!viewOnly && <th className="p-3 text-left">
                         <Checkbox
-                          checked={selectedIds.length === filteredApplications.length && filteredApplications.length > 0}
+                          aria-label="Select all visible applications"
+                          checked={filteredApplications.length > 0 && filteredApplications.every(app => selectedIds.includes(app.id))}
                           onCheckedChange={toggleSelectAll}
                         />
-                      </th>
+                      </th>}
                       <th className="p-3 text-left text-sm font-medium">Rank</th>
                       <th className="p-3 text-left text-sm font-medium hidden sm:table-cell">Application #</th>
                       <th className="p-3 text-left text-sm font-medium">Applicant</th>
@@ -421,12 +412,13 @@ export default function AdminApplications() {
                   <tbody>
                     {filteredApplications.map(app => (
                       <tr key={app.id} className="border-b hover:bg-muted/30">
-                        <td className="p-3">
+                        {!viewOnly && <td className="p-3">
                           <Checkbox
+                            aria-label={`Select application ${app.applicationNumber}`}
                             checked={selectedIds.includes(app.id)}
                             onCheckedChange={() => toggleSelect(app.id)}
                           />
-                        </td>
+                        </td>}
                         <td className="p-3 font-medium">{app.rank || '—'}</td>
                         <td className="p-3 font-mono text-sm hidden sm:table-cell">{app.applicationNumber}</td>
                         <td className="p-3">
@@ -473,7 +465,7 @@ export default function AdminApplications() {
       </div>
 
       {/* Bulk Assign Dialog */}
-      <Dialog open={bulkAssignOpen} onOpenChange={setBulkAssignOpen}>
+      <Dialog open={!viewOnly && bulkAssignOpen} onOpenChange={setBulkAssignOpen}>
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -486,49 +478,12 @@ export default function AdminApplications() {
           </DialogHeader>
           
           <div className="space-y-4 py-4">
-            <div className="flex items-center justify-between">
-              <Label className="text-sm font-medium">Select Reviewers</Label>
-              <Button variant="ghost" size="sm" onClick={toggleSelectAllReviewers}>
-                {selectedReviewerIds.length === activeReviewers.length ? 'Deselect All' : 'Select All'}
-              </Button>
-            </div>
-            
-            <div className="space-y-2 max-h-64 overflow-y-auto border rounded-lg p-3">
-              {activeReviewers.length === 0 ? (
-                <p className="text-sm text-muted-foreground text-center py-4">
-                  No active reviewers available.
-                  <Link href="/admin/reviewers" className="text-primary hover:underline block mt-1">
-                    Add reviewers first
-                  </Link>
-                </p>
-              ) : (
-                activeReviewers.map(reviewer => (
-                  <div
-                    key={reviewer.id}
-                    className={`flex items-center gap-3 p-2 rounded-lg cursor-pointer transition-colors ${
-                      selectedReviewerIds.includes(reviewer.id) ? 'bg-primary/10 border border-primary/30' : 'hover:bg-muted'
-                    }`}
-                    onClick={() => toggleReviewerSelect(reviewer.id)}
-                  >
-                    <Checkbox
-                      checked={selectedReviewerIds.includes(reviewer.id)}
-                      onCheckedChange={() => toggleReviewerSelect(reviewer.id)}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-sm truncate">{reviewer.name}</p>
-                      <p className="text-xs text-muted-foreground truncate">{reviewer.email}</p>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-            
-            {selectedReviewerIds.length > 0 && (
-              <p className="text-sm text-muted-foreground">
-                This will create <strong>{selectedIds.length * selectedReviewerIds.length}</strong> reviewer assignments
-                ({selectedIds.length} applications × {selectedReviewerIds.length} reviewers)
-              </p>
-            )}
+            {applicationSummary}
+            <ReviewerPicker reviewers={activeReviewers} selected={selectedReviewerIds} onChange={setSelectedReviewerIds} />
+            <p className="text-sm text-muted-foreground">
+              Each selected reviewer will receive the same applications. For a conflict on only one application, assign it separately.
+              If assignment emails are enabled, only reviewers receiving new assignments will be notified.
+            </p>
           </div>
           
           <DialogFooter className="flex-col sm:flex-row gap-2">
@@ -548,7 +503,7 @@ export default function AdminApplications() {
       </Dialog>
 
       {/* Bulk Unassign Dialog */}
-      <Dialog open={bulkUnassignOpen} onOpenChange={setBulkUnassignOpen}>
+      <Dialog open={!viewOnly && bulkUnassignOpen} onOpenChange={setBulkUnassignOpen}>
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
@@ -561,37 +516,9 @@ export default function AdminApplications() {
           </DialogHeader>
           
           <div className="space-y-4 py-4">
-            <div className="flex items-center justify-between">
-              <Label className="text-sm font-medium">Select Reviewers to Remove</Label>
-            </div>
-            
-            <div className="space-y-2 max-h-64 overflow-y-auto border rounded-lg p-3">
-              {activeReviewers.length === 0 ? (
-                <p className="text-sm text-muted-foreground text-center py-4">
-                  No reviewers available.
-                </p>
-              ) : (
-                activeReviewers.map(reviewer => (
-                  <div
-                    key={reviewer.id}
-                    className={`flex items-center gap-3 p-2 rounded-lg cursor-pointer transition-colors ${
-                      selectedUnassignReviewerIds.includes(reviewer.id) ? 'bg-destructive/10 border border-destructive/30' : 'hover:bg-muted'
-                    }`}
-                    onClick={() => toggleUnassignReviewerSelect(reviewer.id)}
-                  >
-                    <Checkbox
-                      checked={selectedUnassignReviewerIds.includes(reviewer.id)}
-                      onCheckedChange={() => toggleUnassignReviewerSelect(reviewer.id)}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-sm truncate">{reviewer.name}</p>
-                      <p className="text-xs text-muted-foreground truncate">{reviewer.email}</p>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-            
+            {applicationSummary}
+            <ReviewerPicker reviewers={activeReviewers} selected={selectedUnassignReviewerIds} onChange={setSelectedUnassignReviewerIds} allowSelectAll={false} />
+            <p className="text-sm text-muted-foreground">Confirming removal may notify affected reviewers.</p>
             {selectedUnassignReviewerIds.length > 0 && (
               <p className="text-sm text-muted-foreground">
                 This will remove assignments for <strong>{selectedUnassignReviewerIds.length}</strong> reviewer{selectedUnassignReviewerIds.length !== 1 ? 's' : ''}
@@ -618,7 +545,7 @@ export default function AdminApplications() {
       </Dialog>
 
       {/* Bulk Reassign Dialog */}
-      <Dialog open={bulkReassignOpen} onOpenChange={setBulkReassignOpen}>
+      <Dialog open={!viewOnly && bulkReassignOpen} onOpenChange={setBulkReassignOpen}>
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -631,59 +558,12 @@ export default function AdminApplications() {
           </DialogHeader>
           
           <div className="space-y-4 py-4">
-            {/* From Reviewer */}
-            <div className="space-y-2">
-              <Label className="text-sm font-medium">From Reviewer</Label>
-              <Select value={fromReviewerId?.toString() || ''} onValueChange={(v) => setFromReviewerId(parseInt(v))}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select source reviewer..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeReviewers.map(reviewer => (
-                    <SelectItem 
-                      key={reviewer.id} 
-                      value={reviewer.id.toString()}
-                      disabled={reviewer.id === toReviewerId}
-                    >
-                      {reviewer.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                Applications currently assigned to this reviewer will be moved
-              </p>
-            </div>
-
-            {/* Arrow indicator */}
-            <div className="flex justify-center">
-              <ArrowRightLeft className="h-6 w-6 text-muted-foreground rotate-90" />
-            </div>
-
-            {/* To Reviewer */}
-            <div className="space-y-2">
-              <Label className="text-sm font-medium">To Reviewer</Label>
-              <Select value={toReviewerId?.toString() || ''} onValueChange={(v) => setToReviewerId(parseInt(v))}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select target reviewer..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeReviewers.map(reviewer => (
-                    <SelectItem 
-                      key={reviewer.id} 
-                      value={reviewer.id.toString()}
-                      disabled={reviewer.id === fromReviewerId}
-                    >
-                      {reviewer.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                Applications will be assigned to this reviewer instead
-              </p>
-            </div>
-
+            {applicationSummary}
+            <SingleReviewerPicker label="From reviewer" reviewers={activeReviewers} selected={fromReviewerId}
+              excludeId={toReviewerId} onChange={setFromReviewerId} />
+            <SingleReviewerPicker label="To reviewer" reviewers={activeReviewers} selected={toReviewerId}
+              excludeId={fromReviewerId} onChange={setToReviewerId} />
+            <p className="text-sm text-muted-foreground">Confirming reassignment may notify both reviewers.</p>
             {fromReviewerId && toReviewerId && (
               <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
                 <p className="text-sm text-blue-800">

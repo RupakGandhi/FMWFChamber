@@ -99,6 +99,11 @@ describe.skipIf(!runDatabaseAcceptance)('database-backed production acceptance w
       const reviewerOne = await admin.reviewers.create({ name: `E2E Reviewer One ${suffix}`, email: `e2e-reviewer-one-${suffix}@example.com` });
       const reviewerTwo = await admin.reviewers.create({ name: `E2E Reviewer Two ${suffix}`, email: `e2e-reviewer-two-${suffix}@example.com` });
       reviewerIds.push(reviewerOne.id, reviewerTwo.id);
+      await admin.reviewers.update({ id: reviewerOne.id, teams: [' Leadership ', 'Awards', 'leadership'] });
+      const directory = await admin.reviewers.list();
+      expect(directory.find(r => r.id === reviewerOne.id)?.teams).toEqual(['Leadership', 'Awards']);
+      expect(directory.find(r => r.id === reviewerTwo.id)?.teams).toEqual([]);
+      expect(await admin.assignments.getByApplication({ applicationId: scoredApplication.id })).toHaveLength(0);
       await admin.assignments.assign({ reviewerId: reviewerOne.id, applicationId: scoredApplication.id, programId: scoredProgram.id });
       await admin.assignments.assign({ reviewerId: reviewerTwo.id, applicationId: scoredApplication.id, programId: scoredProgram.id });
 
@@ -135,7 +140,16 @@ describe.skipIf(!runDatabaseAcceptance)('database-backed production acceptance w
         comments: 'Edited before the deadline',
       });
 
+      await admin.reviewers.update({ id: reviewerOne.id, teams: [] });
+      const retry = await admin.assignments.bulkAssign({
+        programId: scoredProgram.id,
+        applicationIds: [scoredApplication.id],
+        reviewerIds: [reviewerOne.id, reviewerTwo.id, reviewerOne.id],
+      });
+      expect(retry.count).toBe(0);
       const scoredDetail = await admin.applications.getById({ id: scoredApplication.id });
+      expect(scoredDetail?.assignments).toHaveLength(2);
+      expect(scoredDetail?.assignments.every(assignment => assignment.status === 'completed')).toBe(true);
       expect(scoredDetail?.scores).toHaveLength(2);
       expect(scoredDetail?.reviewCount).toBe(2);
       expect(Number(scoredDetail?.averageScore)).toBe(12);
@@ -272,6 +286,7 @@ describe.skipIf(!runDatabaseAcceptance)('database-backed production acceptance w
       }
       if (reviewerIds.length > 0) {
         const placeholders = reviewerIds.map(() => '?').join(',');
+        await connection.execute(`DELETE FROM system_settings WHERE \`key\` IN (${placeholders})`, reviewerIds.map(id => `reviewer.teams:${id}`));
         await connection.execute(`DELETE FROM reviewers WHERE id IN (${placeholders})`, reviewerIds);
       }
       await connection.end();

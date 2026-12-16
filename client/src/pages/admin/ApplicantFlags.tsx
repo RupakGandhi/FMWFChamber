@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import AdminLayout from "./AdminLayout";
@@ -19,6 +20,7 @@ const flagTypeLabels: Record<string, { label: string; color: string; icon: any }
 };
 
 export default function AdminApplicantFlags() {
+  const viewOnly = useStaffViewOnly();
   const { data: flags, isLoading, refetch } = trpc.flags.list.useQuery();
   const createMutation = trpc.flags.create.useMutation({
     onSuccess: () => {
@@ -58,10 +60,10 @@ export default function AdminApplicantFlags() {
             <h1 className="text-2xl font-bold">Applicant Flags</h1>
             <p className="text-muted-foreground">Track no-shows, restrictions, and warnings for applicants</p>
           </div>
-          <Button onClick={() => setShowAddDialog(true)}>
+          {!viewOnly && (<Button onClick={() => setShowAddDialog(true)}>
             <Plus className="h-4 w-4 mr-2" />
             Add Flag
-          </Button>
+          </Button>)}
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -108,7 +110,7 @@ export default function AdminApplicantFlags() {
                       <th className="p-3 text-left">Reason</th>
                       <th className="p-3 text-left">Year</th>
                       <th className="p-3 text-left">Date</th>
-                      <th className="p-3 text-left">Actions</th>
+                      {!viewOnly && (<th className="p-3 text-left">Actions</th>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -123,19 +125,20 @@ export default function AdminApplicantFlags() {
                               {typeInfo?.label}
                             </span>
                           </td>
-                          <td className="p-3 max-w-[200px] truncate">{flag.reason || '-'}</td>
+                          <td className="p-3 max-w-[28rem] whitespace-pre-wrap break-words">{flag.reason || '-'}</td>
                           <td className="p-3">{flag.year || '-'}</td>
                           <td className="p-3">{new Date(flag.createdAt).toLocaleDateString()}</td>
-                          <td className="p-3">
+                          {!viewOnly && (<td className="p-3">
                             <Button 
                               variant="ghost" 
                               size="icon"
+                              aria-label={`Remove flag for ${flag.applicantName || flag.applicantEmail}`}
                               onClick={() => removeMutation.mutate({ id: flag.id })}
                               disabled={removeMutation.isPending}
                             >
                               <Trash2 className="h-4 w-4 text-destructive" />
                             </Button>
-                          </td>
+                          </td>)}
                         </tr>
                       );
                     })}
@@ -157,7 +160,7 @@ export default function AdminApplicantFlags() {
         )}
 
         {/* Add Flag Dialog */}
-        <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
+        {!viewOnly && (<Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Add Applicant Flag</DialogTitle>
@@ -224,7 +227,7 @@ export default function AdminApplicantFlags() {
               </Button>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
+        </Dialog>)}
       </div>
     </AdminLayout>
   );

@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { useRoute } from "wouter";
 import { trpc } from "@/lib/trpc";
 import AdminLayout from "./AdminLayout";
@@ -9,6 +10,7 @@ import { toast } from "sonner";
 import ProgramSubNav from "@/components/ProgramSubNav";
 
 export default function AdminWaitlist() {
+  const viewOnly = useStaffViewOnly();
   const [, params] = useRoute("/admin/programs/:programId/waitlist");
   const programId = parseInt(params?.programId || "0");
   
@@ -31,7 +33,7 @@ export default function AdminWaitlist() {
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold">Waitlist: {program?.name || 'Loading...'}</h1>
-          <p className="text-muted-foreground">Manage waitlisted applicants and promote when spots open</p>
+          <p className="text-muted-foreground">{viewOnly ? "View waitlist positions and promotions." : "Manage waitlisted applicants and promote when spots open"}</p>
           <Badge variant="outline" className="mt-2">Enterprise Tier Feature</Badge>
         </div>
 
@@ -84,7 +86,7 @@ export default function AdminWaitlist() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      {entry.status === 'waiting' ? (
+                      {entry.status === 'waiting' && !viewOnly && (
                         <Button 
                           size="sm" 
                           onClick={() => promoteMutation.mutate({ id: entry.id })}
@@ -93,7 +95,9 @@ export default function AdminWaitlist() {
                           <ArrowUp className="h-4 w-4 mr-1" />
                           Promote
                         </Button>
-                      ) : (
+                      )}
+                      {entry.status === 'waiting' && viewOnly && <Badge variant="outline">Waiting</Badge>}
+                      {entry.status !== 'waiting' && (
                         <Badge variant="secondary" className="bg-green-100 text-green-700">
                           Promoted {entry.promotedAt ? new Date(entry.promotedAt).toLocaleDateString() : ''}
                         </Badge>

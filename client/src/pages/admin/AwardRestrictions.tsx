@@ -1,3 +1,4 @@
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import { useMemo, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +38,7 @@ const emptyWin = (): WinForm => ({
 });
 
 export default function AdminAwardRestrictions() {
+  const viewOnly = useStaffViewOnly();
   const search = new URLSearchParams(useSearch());
   const programParam = parseInt(search.get('program') || '0');
 
@@ -106,7 +108,7 @@ export default function AdminAwardRestrictions() {
           </p>
         </div>
 
-        <Alert>
+        {!viewOnly && (<Alert>
           <Info className="h-4 w-4" />
           <AlertTitle>Staff decide; nothing happens automatically</AlertTitle>
           <AlertDescription>
@@ -120,7 +122,7 @@ export default function AdminAwardRestrictions() {
               Nothing here blocks a nomination, rejects an entry or emails anyone, and it is separate from Applicant Flags.
             </p>
           </AlertDescription>
-        </Alert>
+        </Alert>)}
 
         <Tabs defaultValue={programParam ? 'entries' : 'winners'} className="space-y-4">
           <TabsList>
@@ -135,10 +137,10 @@ export default function AdminAwardRestrictions() {
                   <CardTitle>Past Winners</CardTitle>
                   <CardDescription>Each record restricts one winner in one category.</CardDescription>
                 </div>
-                <Button onClick={() => setWinForm(emptyWin())}>
+                {!viewOnly && (<Button onClick={() => setWinForm(emptyWin())}>
                   <Plus className="h-4 w-4 mr-2" />
                   Add Winner
-                </Button>
+                </Button>)}
               </CardHeader>
               <CardContent>
                 {isLoading ? (
@@ -155,7 +157,7 @@ export default function AdminAwardRestrictions() {
                           <th className="p-2">Year Won</th>
                           <th className="p-2">Eligible Again</th>
                           <th className="p-2">Notes</th>
-                          <th className="p-2" />
+                          {!viewOnly && <th className="p-2" />}
                         </tr>
                       </thead>
                       <tbody>
@@ -169,7 +171,7 @@ export default function AdminAwardRestrictions() {
                             <td className="p-2">{win.awardYear}</td>
                             <td className="p-2">{win.eligibleAgainYear}</td>
                             <td className="p-2 whitespace-pre-line">{win.notes || '—'}</td>
-                            <td className="p-2 text-right whitespace-nowrap">
+                            {!viewOnly && (<td className="p-2 text-right whitespace-nowrap">
                               <Button
                                 variant="ghost"
                                 size="icon"
@@ -200,7 +202,7 @@ export default function AdminAwardRestrictions() {
                               >
                                 <Trash2 className="h-4 w-4" />
                               </Button>
-                            </td>
+                            </td>)}
                           </tr>
                         ))}
                       </tbody>
@@ -250,7 +252,7 @@ export default function AdminAwardRestrictions() {
                         </div>
                         {!entry.nominee && (
                           <p className="text-sm text-muted-foreground">
-                            This entry has no nominee answer to compare. Check Award Restriction Matching in the program's Settings.
+                            This entry has no nominee answer to compare.{!viewOnly && " Check Award Restriction Matching in the program's Settings."}
                           </p>
                         )}
                         {entry.matches.map(win => (
@@ -259,7 +261,7 @@ export default function AdminAwardRestrictions() {
                           </p>
                         ))}
                         {entry.eligibilityReason && <p className="text-sm">Reason recorded: {entry.eligibilityReason}</p>}
-                        <div className="flex flex-wrap gap-2">
+                        {!viewOnly && (<div className="flex flex-wrap gap-2">
                           {entry.eligibilityStatus !== 'ineligible' && (
                             <Button
                               size="sm"
@@ -294,7 +296,7 @@ export default function AdminAwardRestrictions() {
                               Clear Decision
                             </Button>
                           )}
-                        </div>
+                        </div>)}
                       </div>
                     ))}
                   </div>
@@ -304,7 +306,7 @@ export default function AdminAwardRestrictions() {
           </TabsContent>
         </Tabs>
 
-        <Dialog open={winForm !== null} onOpenChange={(open) => !open && setWinForm(null)}>
+        {!viewOnly && (<Dialog open={winForm !== null} onOpenChange={(open) => !open && setWinForm(null)}>
           <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{winForm?.id ? 'Edit Winner' : 'Add Winner'}</DialogTitle>
@@ -390,9 +392,9 @@ export default function AdminAwardRestrictions() {
               <Button onClick={saveWin} disabled={createWin.isPending || updateWin.isPending}>Save</Button>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
+        </Dialog>)}
 
-        <Dialog open={decision !== null} onOpenChange={(open) => !open && setDecision(null)}>
+        {!viewOnly && (<Dialog open={decision !== null} onOpenChange={(open) => !open && setDecision(null)}>
           <DialogContent className="sm:max-w-lg">
             <DialogHeader>
               <DialogTitle>Confirm Ineligible</DialogTitle>
@@ -424,7 +426,7 @@ export default function AdminAwardRestrictions() {
               </Button>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
+        </Dialog>)}
       </div>
     </AdminLayout>
   );

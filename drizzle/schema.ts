@@ -25,7 +25,7 @@ export const users = mysqlTable("users", {
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
 });
 
-export type User = typeof users.$inferSelect;
+export type User = typeof users.$inferSelect & { viewOnly?: boolean };
 export type InsertUser = typeof users.$inferInsert;
 
 // Programs table - stores different application programs (Leadership, Awards, Military Night)

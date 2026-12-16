@@ -12,6 +12,8 @@ import { useParams, Link, useSearch } from "wouter";
 import { Save, Plus, Trash2, GripVertical, Link2, ArrowUp, ArrowDown, Copy } from "lucide-react";
 import { toast } from "sonner";
 import AdminLayout from "./AdminLayout";
+import ProgramDetails from "./ProgramDetails";
+import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import ProgramSubNav from "@/components/ProgramSubNav";
 import { EditConflictDialog, StaffDraftNote, StaffDraftRestored, StaffDraftStatusLabel } from "@/components/StaffDraftBar";
 import { useStaffDraft } from "@/hooks/useStaffDraft";
@@ -39,6 +41,11 @@ interface EditorDraft {
 }
 
 export default function AdminProgramEdit() {
+  const viewOnly = useStaffViewOnly();
+  return viewOnly ? <ProgramDetails /> : <ProgramEditor />;
+}
+
+function ProgramEditor() {
   const { id } = useParams<{ id: string }>();
   const programId = parseInt(id || '0');
   const initialTab = new URLSearchParams(useSearch()).get('tab') === 'details' ? 'details' : 'form';

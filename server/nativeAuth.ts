@@ -1,3 +1,4 @@
+import type { User } from "../drizzle/schema";
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
@@ -50,4 +51,9 @@ export async function verifyPassword(password: string, encodedHash: string): Pro
 
 export function generateTemporaryPassword(): string {
   return `Tmp!${randomBytes(18).toString("base64url")}9aA`;
+}
+
+export function isViewOnlyStaff(user: User | null | undefined): boolean {
+  return user?.loginMethod === "native" && user.role === "user" && user.viewOnly === true
+    && user.isActive && !user.mustChangePassword;
 }

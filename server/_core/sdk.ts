@@ -272,7 +272,7 @@ class SDKServer {
 
     // If user not in DB, sync from OAuth only when the deployment is not native-only.
     if (!user) {
-      if (process.env.AUTH_MODE === "native") {
+      if (process.env.AUTH_MODE === "native" || sessionUserId.startsWith("native:")) {
         throw ForbiddenError("Native staff account not found");
       }
       try {
@@ -299,10 +299,12 @@ class SDKServer {
       throw ForbiddenError("Staff account is inactive");
     }
 
-    await db.upsertUser({
-      openId: user.openId,
-      lastSignedIn: signedInAt,
-    });
+    // A concurrent request must never recreate a removed native account.
+    if (user.loginMethod === "native") {
+      await db.updateNativeStaffUser(user.id, { lastSignedIn: signedInAt });
+    } else {
+      await db.upsertUser({ openId: user.openId, lastSignedIn: signedInAt });
+    }
 
     return user;
   }
