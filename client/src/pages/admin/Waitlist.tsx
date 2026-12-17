@@ -73,7 +73,8 @@ export default function AdminWaitlist() {
                   <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                     <div className="flex items-center gap-3">
                       <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold ${
-                        entry.status === 'waiting' ? 'bg-primary/10 text-primary' : 'bg-green-100 text-green-700'
+                        entry.status === 'waiting' ? 'bg-primary/10 text-primary'
+                          : entry.status === 'promoted' ? 'bg-green-100 text-green-700' : 'bg-muted text-muted-foreground'
                       }`}>
                         {entry.status === 'promoted' ? <CheckCircle2 className="h-4 w-4" /> : `#${entry.position}`}
                       </div>
@@ -97,7 +98,9 @@ export default function AdminWaitlist() {
                         </Button>
                       )}
                       {entry.status === 'waiting' && viewOnly && <Badge variant="outline">Waiting</Badge>}
-                      {entry.status !== 'waiting' && (
+                      {entry.status === 'declined' && <Badge variant="secondary">Declined</Badge>}
+                      {entry.status === 'expired' && <Badge variant="secondary">Expired</Badge>}
+                      {entry.status === 'promoted' && (
                         <Badge variant="secondary" className="bg-green-100 text-green-700">
                           Promoted {entry.promotedAt ? new Date(entry.promotedAt).toLocaleDateString() : ''}
                         </Badge>

@@ -211,6 +211,9 @@ export interface ScoringConfig {
 }
 
 export interface EmailConfig {
+  library?: import("../shared/programMail").ProgramMessage[];
+  awardStage?: "auto" | "nomination" | "application";
+  nomineeEmailFieldId?: string;
   // Application Confirmation Email
   confirmationEnabled?: boolean;
   confirmationSubject?: string;

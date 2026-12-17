@@ -1,3 +1,4 @@
+import { copyMailConfig } from "../shared/programMail";
 import { eq, and, desc, asc, sql, inArray, gte, isNull, lt, ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql, { TypeCastField, TypeCastNext } from "mysql2";
@@ -403,7 +404,7 @@ export async function duplicateProgram(id: number, newYear: number) {
     year: newYear,
     formConfig: original.formConfig,
     scoringConfig: original.scoringConfig,
-    emailConfig: original.emailConfig,
+    emailConfig: copyMailConfig(original.emailConfig),
     settings: original.settings,
   };
   return createProgram(newProgram);
@@ -427,7 +428,7 @@ export async function copyProgram(id: number, copy: { name: string; slug: string
     year: copy.year,
     formConfig: clone(original.formConfig),
     scoringConfig: clone(original.scoringConfig),
-    emailConfig: clone(original.emailConfig),
+    emailConfig: copyMailConfig(clone(original.emailConfig)),
     settings,
     createdBy: copy.createdBy,
   });
@@ -641,7 +642,7 @@ export async function bulkAssignReviewers(
   return db.transaction(async tx => {
     // Both assignment entry points lock the same program before reading existing
     // pairs. A retry sees the previous transaction's committed work.
-    const [program] = await tx.select({ name: programs.name, emailConfig: programs.emailConfig })
+    const [program] = await tx.select({ id: programs.id, name: programs.name, slug: programs.slug, programType: programs.programType, emailConfig: programs.emailConfig })
       .from(programs).where(eq(programs.id, programId)).for("update");
     if (!program) throw new TRPCError({ code: "NOT_FOUND", message: "Program not found." });
 

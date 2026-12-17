@@ -13,6 +13,10 @@ import { toast } from "sonner";
 import { ReviewerPicker, SingleReviewerPicker } from "@/components/ReviewerTeams";
 import { useStaffViewOnly } from "@/hooks/useStaffViewOnly";
 import AdminLayout from "./AdminLayout";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { isMilitary } from "@shared/programMail";
+import { getTicketCountFromFormData } from "@shared/ticketRequests";
+import TicketRequests from "./TicketRequests";
 
 export default function AdminApplications() {
   const { programId } = useParams<{ programId: string }>();
@@ -34,10 +38,13 @@ function ProgramApplications({ pid }: { pid: number }) {
   const [pickedTarget, setToReviewerId] = useState<number | null>(null);
 
   const { data: program } = trpc.programs.getById.useQuery({ id: pid });
-  const { data: applications, isLoading, refetch } = trpc.applications.list.useQuery({ programId: pid });
+  const [section, setSection] = useState("tickets");
+  const military = !!program && isMilitary(program);
+  const showingTickets = military && section === "tickets";
+  const { data: applications, isLoading, isError, refetch } = trpc.applications.list.useQuery({ programId: pid });
   const { data: stats } = trpc.programs.getStats.useQuery({ id: pid });
   const { data: ticketStats } = trpc.programs.getTicketStats.useQuery({ id: pid });
-  const { data: reviewers } = trpc.reviewers.list.useQuery(undefined, { enabled: !viewOnly });
+  const { data: reviewers } = trpc.reviewers.list.useQuery(undefined, { enabled: !!program && !viewOnly && !military });
 
   const activeReviewers = reviewers?.filter(reviewer => reviewer.isActive) ?? [];
   const availableIds = new Set(activeReviewers.map(reviewer => reviewer.id));
@@ -237,34 +244,8 @@ function ProgramApplications({ pid }: { pid: number }) {
     </details>
   );
 
-  return (
-    <AdminLayout currentPath="/admin/programs">
-      <div className="space-y-6 px-4 sm:px-0">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold">{program?.name || 'Applications'}</h1>
-            <p className="text-sm text-muted-foreground">
-              {stats?.totalApplications || 0} applications • {stats?.reviewed || 0} reviewed
-            </p>
-          </div>
-          {!viewOnly && <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => recalculateRankingsMutation.mutate({ programId: pid })}>
-              <RefreshCw className="h-4 w-4 sm:mr-2" />
-              <span className="hidden sm:inline">Recalculate</span>
-            </Button>
-            <Link href={`/admin/programs/${pid}/export`}>
-              <Button variant="outline" size="sm">
-                <Download className="h-4 w-4 sm:mr-2" />
-                <span className="hidden sm:inline">Export</span>
-              </Button>
-            </Link>
-          </div>}
-        </div>
-
-        {/* Program Sub-Navigation Tabs */}
-        <ProgramSubNav programId={pid} programType={program?.programType} activeTab="applications" />
-
+  const applicationList = (
+    <>
         {/* Stats Cards */}
         <div className="grid gap-4 grid-cols-2 md:grid-cols-4">
           <Card>
@@ -317,7 +298,7 @@ function ProgramApplications({ pid }: { pid: number }) {
         </div>
 
         {/* Bulk Actions Bar */}
-        {!viewOnly && selectedIds.length > 0 && (
+        {!viewOnly && !military && selectedIds.length > 0 && (
           <Card className="border-primary/30 bg-primary/5">
             <CardContent className="py-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -389,7 +370,7 @@ function ProgramApplications({ pid }: { pid: number }) {
                 <table className="w-full">
                   <thead className="border-b bg-muted/50">
                     <tr>
-                      {!viewOnly && <th className="p-3 text-left">
+                      {!viewOnly && !military && <th className="p-3 text-left">
                         <Checkbox
                           aria-label="Select all visible applications"
                           checked={filteredApplications.length > 0 && filteredApplications.every(app => selectedIds.includes(app.id))}
@@ -412,7 +393,7 @@ function ProgramApplications({ pid }: { pid: number }) {
                   <tbody>
                     {filteredApplications.map(app => (
                       <tr key={app.id} className="border-b hover:bg-muted/30">
-                        {!viewOnly && <td className="p-3">
+                        {!viewOnly && !military && <td className="p-3">
                           <Checkbox
                             aria-label={`Select application ${app.applicationNumber}`}
                             checked={selectedIds.includes(app.id)}
@@ -440,6 +421,7 @@ function ProgramApplications({ pid }: { pid: number }) {
                             {(() => {
                               const fd = app.formData as Record<string, unknown> | null;
                               if (!fd) return '—';
+                              if (military) return getTicketCountFromFormData(fd, program.settings?.ticketFieldId) || '—';
                               const val = fd['ticket_count'] || fd['tickets'] || fd['num_tickets'];
                               return val ? String(val) : '—';
                             })()}
@@ -462,6 +444,49 @@ function ProgramApplications({ pid }: { pid: number }) {
             )}
           </CardContent>
         </Card>
+    </>
+  );
+
+  return (
+    <AdminLayout currentPath="/admin/programs">
+      <div className={military ? "space-y-4" : "space-y-6 px-4 sm:px-0"}>
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold">{program?.name || 'Applications'}</h1>
+            {!showingTickets && <p className="text-sm text-muted-foreground">
+              {stats?.totalApplications || 0} applications • {stats?.reviewed || 0} reviewed
+            </p>}
+          </div>
+          {!viewOnly && !showingTickets && <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => recalculateRankingsMutation.mutate({ programId: pid })}>
+              <RefreshCw className="h-4 w-4 sm:mr-2" />
+              <span className="hidden sm:inline">Recalculate</span>
+            </Button>
+            <Link href={`/admin/programs/${pid}/export`}>
+              <Button variant="outline" size="sm">
+                <Download className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Export</span>
+              </Button>
+            </Link>
+          </div>}
+        </div>
+
+        {/* Program Sub-Navigation Tabs */}
+        <ProgramSubNav programId={pid} programType={program?.programType} activeTab="applications" />
+
+        {military && program ? (
+          <Tabs value={section} onValueChange={setSection} className="gap-4">
+            <TabsList aria-label="Registration views" className="w-full sm:w-auto sm:self-start">
+              <TabsTrigger value="tickets">Ticket requests</TabsTrigger>
+              <TabsTrigger value="applications">Applications</TabsTrigger>
+            </TabsList>
+            <TabsContent value="tickets">
+              <TicketRequests program={program} applications={applications ?? []} loading={isLoading} error={isError} />
+            </TabsContent>
+            <TabsContent value="applications" className="space-y-6">{applicationList}</TabsContent>
+          </Tabs>
+        ) : applicationList}
       </div>
 
       {/* Bulk Assign Dialog */}

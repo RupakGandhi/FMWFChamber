@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
+import { isMilitary } from "@shared/programMail";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -17,13 +18,38 @@ import ProgramLevelNav from "@/components/ProgramLevelNav";
 import { EditConflictDialog, StaffDraftNote, StaffDraftRestored, StaffDraftStatusLabel } from "@/components/StaffDraftBar";
 import { useStaffDraft } from "@/hooks/useStaffDraft";
 
+export function MilitaryTicketSettings({ programId }: { programId: number }) {
+  return (
+    <Card className="border-primary/20">
+      <CardHeader>
+        <CardTitle>Ticket requests and emails</CardTitle>
+        <CardDescription>
+          Search requests by name, review ticket counts, and decide which requests to accept or waitlist.
+          Use Email Templates to choose the messages and when they go out.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-wrap gap-2">
+        <Button asChild>
+          <Link href={`/admin/programs/${programId}/applications`}>Ticket Requests</Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link href={`/admin/programs/${programId}/email-templates`}>Email Templates</Link>
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function ProgramSettings() {
   const params = useParams<{ id: string }>();
   const programId = parseInt(params.id || "0");
   const [, navigate] = useLocation();
   
   const { data: program, isLoading, refetch } = trpc.programs.getById.useQuery({ id: programId });
-  const { data: reviewers, refetch: refetchReviewers } = trpc.reviewers.list.useQuery();
+  const military = isMilitary(program);
+  const { data: reviewers, refetch: refetchReviewers } = trpc.reviewers.list.useQuery(undefined, {
+    enabled: !!program && !military,
+  });
   const updateSettings = trpc.admin.updateProgramSettings.useMutation();
   const updateEmailSettings = trpc.admin.updateProgramEmailSettings.useMutation();
   const sendReminders = trpc.admin.sendReviewerReminders.useMutation();
@@ -234,15 +260,17 @@ export default function ProgramSettings() {
         programId,
         expectedRevision,
         settings: {
-          reviewerRemindersEnabled,
-          reminderDaysThreshold,
-          documentUploadsEnabled: false,
-          reviewDeadline: reviewDeadlineEnabled ? reviewDeadline : undefined,
-          reviewDeadlineEnabled,
-          scoreEditingEnabled,
-          mandatoryCommentsEnabled,
-          blindReviewEnabled,
-          minScoreForComment: mandatoryCommentsEnabled ? minScoreForComment : 0,
+          ...(!military && {
+            reviewerRemindersEnabled,
+            reminderDaysThreshold,
+            documentUploadsEnabled: false,
+            reviewDeadline: reviewDeadlineEnabled ? reviewDeadline : undefined,
+            reviewDeadlineEnabled,
+            scoreEditingEnabled,
+            mandatoryCommentsEnabled,
+            blindReviewEnabled,
+            minScoreForComment: mandatoryCommentsEnabled ? minScoreForComment : 0,
+          }),
           maxCapacity: programCapacity || undefined,
           waitlistEnabled,
           autoWaitlistPromotionEnabled,
@@ -258,10 +286,12 @@ export default function ProgramSettings() {
         },
       });
       
-      await updateEmailSettings.mutateAsync({
-        programId,
-        statusUpdateEnabled,
-      });
+      if (!military) {
+        await updateEmailSettings.mutateAsync({
+          programId,
+          statusUpdateEnabled,
+        });
+      }
       
       toast.success("Settings saved successfully");
       reloadAfterSave.current = true;
@@ -392,7 +422,7 @@ export default function ProgramSettings() {
           onLoadLatest={loadLatest}
         />
         
-        {/* Reviewer Management Section - Prominent at top */}
+        {military ? <MilitaryTicketSettings programId={programId} /> : (
         <Card className="border-2 border-primary/20">
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -498,7 +528,8 @@ export default function ProgramSettings() {
             )}
           </CardContent>
         </Card>
-        
+        )}
+
         {/* Application Deadline */}
         <Card className="border-2 border-amber-200 bg-amber-50/30">
           <CardHeader>
@@ -532,7 +563,8 @@ export default function ProgramSettings() {
           </CardContent>
         </Card>
 
-        <div className="grid gap-6 md:grid-cols-2">
+        <div className={military ? "grid gap-6" : "grid gap-6 md:grid-cols-2"}>
+          {!military && <>
           {/* Email Notifications */}
           <Card>
             <CardHeader>
@@ -575,6 +607,24 @@ export default function ProgramSettings() {
           </Card>
           
           {/* Reviewer Reminders */}
+          {program.programType === "awards" ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Bell className="h-5 w-5" />
+                  Awards Review Reminders
+                </CardTitle>
+                <CardDescription>
+                  Edit, send or schedule a reminder for reviewers with unfinished reviews.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Link href={`/admin/programs/${programId}/email-templates`}>
+                  <Button type="button" variant="outline">Manage Email Templates</Button>
+                </Link>
+              </CardContent>
+            </Card>
+          ) : (
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -632,7 +682,8 @@ export default function ProgramSettings() {
               )}
             </CardContent>
           </Card>
-          
+          )}
+
           {/* Review Deadline & Scoring */}
           <Card>
             <CardHeader>
@@ -743,6 +794,8 @@ export default function ProgramSettings() {
             </CardContent>
           </Card>
 
+          </>}
+
           {/* Program Capacity & Waitlist — event registration programs only */}
           {program?.programType === 'registration' && (
           <Card>
@@ -757,7 +810,7 @@ export default function ProgramSettings() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="capacity">Program Capacity</Label>
+                <Label htmlFor="capacity">{military ? "Ticket Capacity" : "Program Capacity"}</Label>
                 <Input
                   id="capacity"
                   type="number"
@@ -767,7 +820,9 @@ export default function ProgramSettings() {
                   className="w-24"
                 />
                 <p className="text-sm text-muted-foreground">
-                  Maximum number of accepted applicants (0 = unlimited)
+                  {military
+                    ? "Maximum number of tickets to allocate. Tickets already included by the Chamber do not count toward this limit. Use 0 for unlimited."
+                    : "Maximum number of accepted applicants (0 = unlimited)"}
                 </p>
               </div>
               <div className="flex items-center justify-between">
@@ -897,7 +952,7 @@ export default function ProgramSettings() {
       </div>
       
       {/* Add Reviewer Dialog */}
-      <Dialog open={addReviewerDialogOpen} onOpenChange={setAddReviewerDialogOpen}>
+      {!military && <Dialog open={addReviewerDialogOpen} onOpenChange={setAddReviewerDialogOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Add New Reviewer</DialogTitle>
@@ -936,7 +991,7 @@ export default function ProgramSettings() {
             </Button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+      </Dialog>}
     </AdminLayout>
   );
 }

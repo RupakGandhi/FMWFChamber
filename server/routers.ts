@@ -1,3 +1,8 @@
+import { getMessages, isMilitary } from "../shared/programMail";
+import { awardStage } from "../shared/awardMail";
+import { validateMailConfig } from "./validateMail";
+import { programMailRouter, sendDecisionEmail, sendSubmissionMessages } from "./programDelivery";
+import { ticketDecisionRouter, militaryCapacity, updateMilitaryStatus, promoteMilitaryWaitlist, addMilitaryWaitlist, type TicketNotice } from "./ticketDecisions";
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
@@ -36,14 +41,14 @@ const activeStaff = protectedProcedure.use(({ ctx, next }) => {
   return next({ ctx });
 });
 
-const staffReadProcedure = activeStaff.use(({ ctx, type, next }) => {
+export const staffReadProcedure = activeStaff.use(({ ctx, type, next }) => {
   if (type !== "query" || (ctx.user.role !== "admin" && !isViewOnlyStaff(ctx.user))) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Staff access required." });
   }
   return next({ ctx });
 });
 
-const adminProcedure = activeStaff.use(({ ctx, next }) => {
+export const adminProcedure = activeStaff.use(({ ctx, next }) => {
   if (ctx.user.role !== 'admin') {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'Admin access required' });
   }
@@ -262,7 +267,12 @@ export function validateCriteriaScores(
   }
 }
 
+const ticketNotice: TicketNotice = ({program,application,decision}) =>
+  sendDecisionEmail(program, application, decision === "included");
+
 export const appRouter = router({
+  programMail: programMailRouter(adminProcedure),
+  ticketDecisions: ticketDecisionRouter(adminProcedure, staffReadProcedure, ticketNotice),
   system: systemRouter,
   
   auth: router({
@@ -571,11 +581,14 @@ export const appRouter = router({
       if (!program) throw new TRPCError({ code: 'NOT_FOUND', message: 'Program not found' });
       const drafts = await db.getApplicationDrafts(input.programId);
       const values = draftEmailValues(program, '{{applicant_name}}', RESUME_LINK_VARIABLE);
+      const reminderId = awardStage(program) === "nomination" ? "nominationReminder" : "applicationReminder";
+      const template = getMessages(program).find(item => item.id === reminderId) || DEFAULT_DRAFT_REMINDER;
       const fill = (text: string) => text.replace(/\{\{(program_name|deadline_line)\}\}/g, (_, key: 'program_name' | 'deadline_line') => values[key]);
       return {
         enabled: !!program.settings?.saveAndReturnEnabled,
         emailEnabled: await isSmtpEnabled(),
-        reminderTemplate: { subject: fill(DEFAULT_DRAFT_REMINDER.subject), body: fill(DEFAULT_DRAFT_REMINDER.body) },
+        canResume: program.status === "open" && !!program.settings?.saveAndReturnEnabled && !applicationDeadlineHasPassed(program.settings.applicationDeadline),
+        reminderTemplate: { subject: fill(template.subject), body: fill(template.body) },
         drafts: drafts.map(draft => ({
           id: draft.id,
           applicantName: draft.applicantName,
@@ -606,6 +619,9 @@ export const appRouter = router({
       }
       const program = await db.getProgramById(input.programId);
       if (!program) throw new TRPCError({ code: 'NOT_FOUND', message: 'Program not found' });
+      if (program.status !== "open" || !program.settings?.saveAndReturnEnabled || applicationDeadlineHasPassed(program.settings.applicationDeadline)) {
+        throw new TRPCError({code:"PRECONDITION_FAILED",message:"Applicants cannot resume this form right now. Check its status, deadline and Save and Return setting."});
+      }
       const drafts = (await db.getApplicationDrafts(input.programId)).filter(draft => input.draftIds.includes(draft.id));
       const results: { id: number; success: boolean; error?: string }[] = [];
       for (const draft of drafts) {
@@ -790,7 +806,8 @@ export const appRouter = router({
       if (!program || (program.status !== 'open' && program.status !== 'closed' && !staffPreview)) {
         return null;
       }
-      return program;
+      // Applicant pages do not use staff messages or unpublished schedules.
+      return { ...program, emailConfig: null };
     }),
     
     listOpen: publicProcedure.query(async () => {
@@ -843,6 +860,14 @@ export const appRouter = router({
       if (!editsContent) {
         await db.updateProgram(id, data);
         return { success: true };
+      }
+      if (data.emailConfig !== undefined) {
+        const current = await db.getProgramById(id);
+        if (!current) throw new TRPCError({ code: 'NOT_FOUND', message: 'Program not found' });
+        if (data.emailConfig?.library && expectedRevision == null) {
+          throw new TRPCError({ code: 'CONFLICT', message: 'Refresh the program before editing templates.' });
+        }
+        data.emailConfig = await validateMailConfig(current, data.emailConfig);
       }
       await saveProgramEditsOrThrow(id, data, expectedRevision);
       return { success: true };
@@ -942,7 +967,9 @@ export const appRouter = router({
 
       let shouldWaitlist = false;
       if (program.programType === 'registration' && settings.waitlistEnabled && settings.maxCapacity) {
-        const { allocated } = await db.getAllocatedCapacityByProgram(program.id, settings.ticketFieldId);
+        const { allocated } = isMilitary(program)
+          ? await militaryCapacity(program.id, settings.ticketFieldId)
+          : await db.getAllocatedCapacityByProgram(program.id, settings.ticketFieldId);
         shouldWaitlist = allocated >= settings.maxCapacity;
       }
       const result = await db.createApplication({
@@ -962,12 +989,17 @@ export const appRouter = router({
       
       // Send notification for new application
       if (input.applicantName && input.applicantEmail) {
+        const managed = isMilitary(program) || program.programType === "awards" || !!program.emailConfig?.library;
+        if (managed) {
+          await sendSubmissionMessages(program, result.id).catch(() => console.warn("Application recorded but the email workflow failed."));
+        }
+        // Keep the existing internal owner notification without duplicating receipts.
         notifyApplicationSubmitted({
           applicantName: input.applicantName,
           applicantEmail: input.applicantEmail,
           programName: program.name,
           applicationNumber: result.applicationNumber,
-          emailConfig: program.emailConfig,
+          emailConfig: managed ? { ...program.emailConfig, confirmationEnabled: false } : program.emailConfig,
         }).catch(err => console.warn('Failed to send application notification:', err));
       }
       
@@ -1045,6 +1077,7 @@ export const appRouter = router({
         });
       }
 
+      if (isMilitary(program)) return updateMilitaryStatus(program.id, input.id, input.status, ticketNotice);
       if (input.status === 'waitlist') {
         await db.addToWaitlist(input.id, previous.programId);
       } else {
@@ -1115,6 +1148,12 @@ export const appRouter = router({
       ids: z.array(z.number()),
       phase: z.number(),
     })).mutation(async ({ input }) => {
+      const entries = await Promise.all(input.ids.map(id => db.getApplicationById(id)));
+      for (const programId of Array.from(new Set(entries.map(entry => entry?.programId)))) {
+        if (programId && isMilitary(await db.getProgramById(programId))) {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Use Ticket Requests to manage military tickets.' });
+        }
+      }
       for (const id of input.ids) {
         await db.updateApplication(id, { phase: input.phase, status: 'under_review' });
       }
@@ -1244,7 +1283,7 @@ export const appRouter = router({
       reviewerIds: z.array(z.number().int().positive()).min(1),
     })).mutation(async ({ input }) => {
       const { count, program, recipients } = await db.bulkAssignReviewers(input.programId, input.applicationIds, input.reviewerIds);
-      for (const reviewer of recipients) {
+      for (const reviewer of isMilitary(program) ? [] : recipients) {
         notifyReviewerAssigned({
           reviewerName: reviewer.name,
           reviewerEmail: reviewer.email,
@@ -1274,7 +1313,7 @@ export const appRouter = router({
       await db.unassignReviewerFromApplication(input.reviewerId, input.applicationId);
       
       // Send notification
-      if (reviewer && program) {
+      if (reviewer && program && !isMilitary(program)) {
         notifyReviewerUnassigned({
           reviewerName: reviewer.name,
           reviewerEmail: reviewer.email,
@@ -1309,7 +1348,7 @@ export const appRouter = router({
       // Collect application numbers for each reviewer
       for (const reviewerId of input.reviewerIds) {
         const reviewer = await db.getReviewerById(reviewerId);
-        if (reviewer && program) {
+        if (reviewer && program && !isMilitary(program)) {
           const applicationNumbers: string[] = [];
           for (const appId of input.applicationIds) {
             const app = await db.getApplicationById(appId);
@@ -1361,7 +1400,7 @@ export const appRouter = router({
       await db.reassignReviewer(input.applicationId, input.fromReviewerId, input.toReviewerId, input.programId);
       
       // Send notification to the old reviewer about removal
-      if (fromReviewer && program) {
+      if (fromReviewer && program && !isMilitary(program)) {
         notifyReviewerUnassigned({
           reviewerName: fromReviewer.name,
           reviewerEmail: fromReviewer.email,
@@ -1372,7 +1411,7 @@ export const appRouter = router({
       }
       
       // Send notification to the new reviewer about assignment
-      if (toReviewer && program) {
+      if (toReviewer && program && !isMilitary(program)) {
         notifyReviewerAssigned({
           reviewerName: toReviewer.name,
           reviewerEmail: toReviewer.email,
@@ -1415,7 +1454,7 @@ export const appRouter = router({
       }
       
       // Send notification to the old reviewer about removal (if any were reassigned)
-      if (result.success > 0 && fromReviewer && program) {
+      if (result.success > 0 && fromReviewer && program && !isMilitary(program)) {
         notifyReviewerUnassigned({
           reviewerName: fromReviewer.name,
           reviewerEmail: fromReviewer.email,
@@ -1428,7 +1467,7 @@ export const appRouter = router({
       }
       
       // Send notification to the new reviewer about assignment (if any were reassigned)
-      if (result.success > 0 && toReviewer && program) {
+      if (result.success > 0 && toReviewer && program && !isMilitary(program)) {
         notifyReviewerAssigned({
           reviewerName: toReviewer.name,
           reviewerEmail: toReviewer.email,
@@ -1678,11 +1717,15 @@ export const appRouter = router({
       const program = await db.getProgramById(input.programId);
       if (!program) throw new TRPCError({ code: 'NOT_FOUND' });
       
+      if (isMilitary(program)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Manage individual ticket notices in Email Templates." });
+      }
       const emailConfig = {
         ...(program.emailConfig || {}),
+        library: program.emailConfig?.library?.map(m => m.id === "statusUpdate" ? { ...m, enabled: input.statusUpdateEnabled } : m),
         statusUpdateEnabled: input.statusUpdateEnabled,
       };
-      await saveProgramEditsOrThrow(input.programId, { emailConfig });
+      await saveProgramEditsOrThrow(input.programId, { emailConfig }, program.revision);
       return { success: true };
     }),
     
@@ -1745,6 +1788,8 @@ export const appRouter = router({
       const program = await db.getProgramById(input.programId);
       if (!program) throw new TRPCError({ code: 'NOT_FOUND' });
       
+      if (isMilitary(program)) throw new TRPCError({ code: "BAD_REQUEST", message: "Military requests do not use reviewer reminders." });
+      if (program.programType === "awards") throw new TRPCError({ code: "BAD_REQUEST", message: "Send or schedule Awards review reminders from Email Templates." });
       const daysThreshold = program.settings?.reminderDaysThreshold || 3;
       const pendingReviewers = await db.getPendingReviewersForReminders(input.programId, daysThreshold);
       
@@ -2056,10 +2101,15 @@ export const appRouter = router({
       applicationId: z.number(),
       programId: z.number(),
     })).mutation(async ({ input }) => {
+      const app = await db.getApplicationById(input.applicationId);
+      if (!app || app.programId !== input.programId) throw new TRPCError({code:"BAD_REQUEST",message:"Choose a request from this program."});
+      if (isMilitary(await db.getProgramById(input.programId))) return addMilitaryWaitlist(input.programId,input.applicationId,ticketNotice);
       return db.addToWaitlist(input.applicationId, input.programId);
     }),
     
     promote: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ input }) => {
+      const military = await promoteMilitaryWaitlist(input.id, ticketNotice);
+      if (military) return military;
       const entry = await db.promoteFromWaitlist(input.id);
       const application = await db.getApplicationById(entry.applicationId);
       const program = application ? await db.getProgramById(application.programId) : null;
