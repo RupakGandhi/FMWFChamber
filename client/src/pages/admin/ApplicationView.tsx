@@ -1,3 +1,4 @@
+import { isMilitary } from "@shared/programMail";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,7 +32,8 @@ function ApplicationDetail({ pid, appId }: { pid: number; appId: number }) {
   const { data: application, isLoading, refetch } = trpc.applications.getById.useQuery({ id: appId });
   const { data: program } = trpc.programs.getById.useQuery({ id: pid });
   const { data: scores } = trpc.scores.getByApplication.useQuery({ applicationId: appId });
-  const { data: reviewers } = trpc.reviewers.list.useQuery();
+  const military = isMilitary(program);
+  const { data: reviewers } = trpc.reviewers.list.useQuery(undefined, { enabled: !!program && !military });
   const { data: assignments, refetch: refetchAssignments } = trpc.assignments.getByApplication.useQuery({ applicationId: appId });
   const { data: participantFormData } = trpc.participantForms.getByApplication.useQuery({ applicationId: appId });
   const { data: eligibilityEntries } = trpc.awards.eligibilityCheck.useQuery(
@@ -41,10 +43,13 @@ function ApplicationDetail({ pid, appId }: { pid: number; appId: number }) {
   const eligibility = eligibilityEntries?.find(entry => entry.id === appId);
 
   const updateStatusMutation = trpc.applications.updateStatus.useMutation({
-    onSuccess: () => {
+    onSuccess: (result) => {
       toast.success('Status updated');
+      if ("failed" in result && result.failed) toast.error("The decision was saved but email delivery failed.");
+      if ("disabled" in result && result.disabled) toast.info("No message sent. Check the ticket template and Email Configuration.");
       refetch();
-    }
+    },
+    onError: error => toast.error(error.message)
   });
 
   const assignMutation = trpc.assignments.bulkAssign.useMutation({
@@ -177,7 +182,10 @@ function ApplicationDetail({ pid, appId }: { pid: number; appId: number }) {
             </Link>
             {viewOnly ? <Badge variant="outline" className="capitalize">{application.status.replaceAll("_", " ")}</Badge> : <Select
               value={application.status}
-              onValueChange={(value) => updateStatusMutation.mutate({ id: appId, status: value as "submitted" | "under_review" | "accepted" | "rejected" | "waitlist" })}
+              onValueChange={(value) => {
+                if (military && (value === "accepted" || value === "waitlist") && !window.confirm("Change this ticket request to " + value + "? The corresponding message will be sent if it and email delivery are enabled.")) return;
+                updateStatusMutation.mutate({ id: appId, status: value as "submitted" | "under_review" | "accepted" | "rejected" | "waitlist" });
+              }}
             >
               <SelectTrigger className="w-32 sm:w-40">
                 <SelectValue />
@@ -317,8 +325,10 @@ function ApplicationDetail({ pid, appId }: { pid: number; appId: number }) {
           </Card>
         )}
 
-        {/* PROMINENT REVIEWER ASSIGNMENT SECTION */}
-        <Card className="border-2 border-primary/20 bg-primary/5">
+        {military && !viewOnly && (
+          <p className="text-sm text-muted-foreground">For tickets already provided by the Chamber, choose <strong>Accept with Chamber tickets</strong> under <Link href={`/admin/programs/${pid}/applications`} className="underline">Ticket requests</Link>.</p>
+        )}
+        {!military && program && <Card className="border-2 border-primary/20 bg-primary/5">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Users className="h-5 w-5 text-primary" />
@@ -394,7 +404,7 @@ function ApplicationDetail({ pid, appId }: { pid: number; appId: number }) {
               )}
             </div>
           </CardContent>
-        </Card>
+        </Card>}
 
         <div className="grid gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-3">
           {/* Applicant Info */}

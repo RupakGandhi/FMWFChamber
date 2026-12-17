@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { isMilitary } from "@shared/programMail";
+import { MilitaryTicketSettings } from "./ProgramSettings";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -133,6 +135,7 @@ export default function AdminSettings() {
         {selectedProgram && selectedProgramData && (
           <>
             {/* Email Notification Settings */}
+            {isMilitary(selectedProgramData) ? <MilitaryTicketSettings programId={selectedProgram} /> : (
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -163,6 +166,7 @@ export default function AdminSettings() {
                 </div>
               </CardContent>
             </Card>
+            )}
 
             {/* Application Management */}
             <Card>

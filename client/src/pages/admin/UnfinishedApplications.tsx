@@ -64,7 +64,7 @@ export default function AdminUnfinishedApplications() {
             </h1>
             <p className="text-muted-foreground">{program?.name}</p>
           </div>
-          {!viewOnly && (<Button disabled={selected.length === 0 || !data?.emailEnabled} onClick={() => openMessage(selected)}>
+          {!viewOnly && (<Button disabled={selected.length === 0 || !data?.emailEnabled || !data?.canResume} onClick={() => openMessage(selected)}>
             <Mail className="h-4 w-4 mr-2" />
             Send Reminder to Selected ({selected.length})
           </Button>)}
@@ -80,6 +80,12 @@ export default function AdminUnfinishedApplications() {
               Turn it on in this program's <Link href={`/admin/programs/${pid}/settings`} className="underline">Settings</Link> to
               let applicants save and come back later.
             </AlertDescription>
+          </Alert>
+        )}
+        {!viewOnly && data?.enabled && !data.canResume && (
+          <Alert><Info className="h-4 w-4" />
+            <AlertTitle>Reminders paused</AlertTitle>
+            <AlertDescription>Recipients can resume only while the program is open and before the deadline.</AlertDescription>
           </Alert>
         )}
         {!viewOnly && data && !data.emailEnabled && (
@@ -163,7 +169,7 @@ export default function AdminUnfinishedApplications() {
                             : 'Not yet'}
                         </td>
                         {!viewOnly && (<td className="p-2 text-right whitespace-nowrap">
-                          <Button size="sm" variant="outline" disabled={!data?.emailEnabled} onClick={() => openMessage([draft.id])}>
+                          <Button size="sm" variant="outline" disabled={!data?.emailEnabled || !data?.canResume} onClick={() => openMessage([draft.id])}>
                             Remind
                           </Button>
                           <Button

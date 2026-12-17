@@ -80,7 +80,22 @@ const faqs: FAQItem[] = [
   },
   {
     question: "How do I customize email templates?",
-    answer: "Open Programs from the sidebar and choose 'Email Templates' on the program's main card. You can customize confirmation, reviewer assignment, status update, and reviewer reminder emails. Use template variables such as {{applicant_name}} and {{participant_form_link}} for personalization.",
+    answer: "In Programs, choose Email Templates. Edit a built-in message or choose Add Template to make a separate mailing. Select recipients, preview the wording, enable the template and save. Automatic messages apply to future actions. For a one-time mailing, choose Send Now and confirm the recipient count, or schedule it in Central time. Duplicate a template for a second mailing to the same group. Email Configuration must be enabled for delivery.",
+    category: "Email",
+  },
+  {
+    question: "How do I allocate Military Appreciation tickets?",
+    answer: "Open Applications and choose Ticket requests. Search by name, email or request number, then select the requests to accept or waitlist. Choose Accept with Chamber tickets when those seats are already included in a Chamber allocation. These requests receive their own acceptance and remain on the accepted list for event and pickup emails. Check the totals and the email notice before confirming. You can download the filtered list as a CSV.",
+    category: "Applications",
+  },
+  {
+    question: "How do I send event information or a final waitlist update?",
+    answer: "In Email Templates, complete the event and pickup messages and schedule each separately for accepted requests. When no more tickets are available, use Final Waitlist Update. The portal rechecks the audience at delivery. Review the sent and failed counts here. People added after a scheduled mailing need a separate follow-up.",
+    category: "Email",
+  },
+  {
+    question: "How do awards messages reach the right people?",
+    answer: "In Email Templates, check whether the form collects nominations or applications. The person submitting the form receives its confirmation. Enable the nominee notice to reach a different person at the selected nominee email field. Unfinished reminders include private links to saved drafts only. Review reminders go to reviewers with work still pending.",
     category: "Email",
   },
   {
